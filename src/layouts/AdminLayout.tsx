@@ -26,9 +26,21 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
   );
 
   useEffect(() => {
-    pushNotificationService.getNotificationHistory({ recipientType: 'admin', limit: 10 }).then((list) => {
-      setRecentNotifs(list);
-    });
+    const loadNotifs = () => {
+      pushNotificationService.getNotificationHistory({ recipientType: 'admin', limit: 15 }).then((list) => {
+        setRecentNotifs(list);
+        try {
+          const lastRead = typeof window !== 'undefined' ? window.localStorage.getItem('manna_admin_notif_last_read_at') : null;
+          const lastReadMs = lastRead ? new Date(lastRead).getTime() : 0;
+          const unread = list.filter((item) => new Date(item.createdAt).getTime() > lastReadMs).length;
+          setUnreadCount(unread);
+        } catch {
+          setUnreadCount(list.length > 0 ? 1 : 0);
+        }
+      });
+    };
+
+    loadNotifs();
 
     const unsubscribe = pushNotificationService.subscribe((n) => {
       setUnreadCount((c) => c + 1);
@@ -39,6 +51,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
           title: n.title,
           body: n.body,
           orderReference: n.orderReference,
+          data: n.data,
           status: 'sent',
           createdAt: new Date().toISOString()
         },
@@ -229,8 +242,21 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
                 type="button"
                 className="admin-notif-bell-btn"
                 onClick={() => {
-                  setNotifDropdownOpen(!notifDropdownOpen);
+                  const nextOpen = !notifDropdownOpen;
+                  setNotifDropdownOpen(nextOpen);
                   setUnreadCount(0);
+                  try {
+                    if (typeof window !== 'undefined') {
+                      window.localStorage.setItem('manna_admin_notif_last_read_at', new Date().toISOString());
+                    }
+                  } catch {
+                    // ignore storage error
+                  }
+                  if (nextOpen) {
+                    pushNotificationService.getNotificationHistory({ recipientType: 'admin', limit: 15 }).then((list) => {
+                      setRecentNotifs(list);
+                    });
+                  }
                 }}
                 title="Push Notifications"
                 aria-label="View recent push notifications"
@@ -242,7 +268,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
               {notifDropdownOpen && (
                 <div className="admin-notif-dropdown">
                   <div className="admin-notif-header">
-                    <strong>Recent Push Alerts</strong>
+                    <strong>Notification Records ({recentNotifs.length})</strong>
                     <button
                       type="button"
                       className="admin-notif-enable-btn"
@@ -255,12 +281,40 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
                     {recentNotifs.length === 0 ? (
                       <div className="admin-notif-empty">No recent notifications</div>
                     ) : (
-                      recentNotifs.slice(0, 5).map((n) => (
-                        <div key={n.id} className="admin-notif-item">
-                          <div className="notif-item-title">{n.title}</div>
-                          <div className="notif-item-body">{n.body}</div>
-                        </div>
-                      ))
+                      recentNotifs.slice(0, 8).map((n) => {
+                        const isDeposit =
+                          (n.data && n.data.type === 'manual_topup_request') ||
+                          n.title.toLowerCase().includes('top-up') ||
+                          n.title.toLowerCase().includes('deposit') ||
+                          n.body.toLowerCase().includes('txid') ||
+                          n.body.toLowerCase().includes('payment id');
+                        const targetUrl =
+                          (n.data && typeof n.data.click_action === 'string' && n.data.click_action) ||
+                          (isDeposit ? '/portal/riders' : '/portal/dashboard');
+                        return (
+                          <div
+                            key={n.id}
+                            className="admin-notif-item"
+                            style={{
+                              cursor: 'pointer',
+                              borderLeft: isDeposit ? '3px solid #D97706' : '3px solid var(--color-primary)',
+                              backgroundColor: isDeposit ? '#FFFBEB' : undefined
+                            }}
+                            onClick={() => {
+                              setNotifDropdownOpen(false);
+                              navigate(targetUrl);
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                              <div className="notif-item-title">{n.title}</div>
+                              <span style={{ fontSize: '0.68rem', color: '#64748B', whiteSpace: 'nowrap' }}>
+                                {new Date(n.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                              </span>
+                            </div>
+                            <div className="notif-item-body">{n.body}</div>
+                          </div>
+                        );
+                      })
                     )}
                   </div>
                 </div>

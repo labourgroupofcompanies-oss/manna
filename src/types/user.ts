@@ -43,6 +43,11 @@ export interface AdminOverviewStats {
   totalCustomers: number;
   totalDisputes: number;
   openDisputes: number;
+  totalDepositRequests?: number;
+  pendingDepositRequests?: number;
+  approvedDepositRequests?: number;
+  depositRidersCount?: number;
+  pendingDepositRidersCount?: number;
   avgAcceptanceSeconds?: number | null;
   avgCompletionSeconds?: number | null;
 }

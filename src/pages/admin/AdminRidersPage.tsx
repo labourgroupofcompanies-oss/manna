@@ -1,6 +1,13 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { adminService, pushNotificationService } from '../../services';
-import type { RiderWithStats, RiderVerificationStatus, RiderVerificationDocument, Order } from '../../types';
+import type {
+  RiderWithStats,
+  RiderVerificationStatus,
+  RiderVerificationDocument,
+  Order,
+  AdminForwardedMomoReceipt,
+  OrderRatingRecord
+} from '../../types';
 import './AdminPages.css';
 
 export const AdminRidersPage: React.FC = () => {
@@ -17,6 +24,7 @@ export const AdminRidersPage: React.FC = () => {
   const [selectedRider, setSelectedRider] = useState<RiderWithStats | null>(null);
   const [riderDocs, setRiderDocs] = useState<RiderVerificationDocument[]>([]);
   const [riderTrips, setRiderTrips] = useState<Order[]>([]);
+  const [riderRatings, setRiderRatings] = useState<OrderRatingRecord[]>([]);
   const [loadingModalData, setLoadingModalData] = useState(false);
 
   // Status Change Dialog
@@ -46,6 +54,11 @@ export const AdminRidersPage: React.FC = () => {
     }>
   >([]);
   const [reviewingTopupId, setReviewingTopupId] = useState<string | null>(null);
+  const [verifiedAmounts, setVerifiedAmounts] = useState<Record<string, string>>({});
+  const [forwardedReceipts, setForwardedReceipts] = useState<AdminForwardedMomoReceipt[]>([]);
+  const [forwardedSmsInput, setForwardedSmsInput] = useState('');
+  const [savingForwardedSms, setSavingForwardedSms] = useState(false);
+  const [smsCompareFeedback, setSmsCompareFeedback] = useState<string | null>(null);
   const [momoNumber, setMomoNumber] = useState('0245660622');
   const [momoName, setMomoName] = useState('Labour App Enterprise');
   const [momoNetwork, setMomoNetwork] = useState('MTN MoMo');
@@ -72,12 +85,13 @@ export const AdminRidersPage: React.FC = () => {
   const fetchRiders = useCallback(async () => {
     setLoading(true);
     try {
-      const [data, pendingRefunds, totalRev, topups, paySettings] = await Promise.all([
+      const [data, pendingRefunds, totalRev, topups, paySettings, smsReceipts] = await Promise.all([
         adminService.getAllRiders(),
         adminService.getPendingRefundRequests(),
         adminService.getCommissionRevenueTotal(),
         adminService.getPendingManualTopups(),
-        adminService.getPaymentSettings()
+        adminService.getPaymentSettings(),
+        adminService.getForwardedMomoReceipts()
       ]);
       setRiders(data);
       setRefundRequests(pendingRefunds);
@@ -86,18 +100,86 @@ export const AdminRidersPage: React.FC = () => {
       setMomoNumber(paySettings.momoNumber);
       setMomoName(paySettings.momoName);
       setMomoNetwork(paySettings.momoNetwork);
+      setForwardedReceipts(smsReceipts);
+
+      // Automatically pre-fill Actual SMS Amount box whenever a forwarded MoMo SMS matches a rider's TxID!
+      const receiptMap = new Map<string, number>();
+      for (const r of smsReceipts) {
+        receiptMap.set(r.transactionId.replace(/[^A-Za-z0-9]/g, '').toUpperCase(), r.smsAmount);
+      }
+      setVerifiedAmounts((prev) => {
+        const next = { ...prev };
+        for (const req of topups) {
+          const cleanTx = req.transactionId.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+          const matchedAmt = receiptMap.get(cleanTx);
+          if (matchedAmt != null) {
+            next[req.id] = String(matchedAmt);
+          }
+        }
+        return next;
+      });
     } finally {
       setLoading(false);
     }
   }, []);
 
-  const handleReviewTopup = async (requestId: string, decision: 'approved' | 'rejected') => {
+  const handleForwardMomoSms = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!forwardedSmsInput.trim() || savingForwardedSms) return;
+    setSavingForwardedSms(true);
+    setSmsCompareFeedback(null);
+    try {
+      const res = await adminService.forwardMomoSmsToSystem(forwardedSmsInput);
+      if (!res.success) {
+        setSmsCompareFeedback(`⚠️ ${res.error}`);
+        return;
+      }
+      setForwardedSmsInput('');
+      await fetchRiders();
+      const summary = res.parsedReceipts
+        .map((r) => `TxID ${r.transactionId} (GH₵ ${r.smsAmount.toFixed(2)})`)
+        .join(', ');
+      setSmsCompareFeedback(
+        `✅ Forwarded ${res.savedCount} MoMo SMS receipt${res.savedCount > 1 ? 's' : ''} to system: ${summary}. Automatically compared against rider Payment IDs below!`
+      );
+    } finally {
+      setSavingForwardedSms(false);
+    }
+  };
+
+  const forwardedSmsMap = new Map<string, AdminForwardedMomoReceipt>();
+  for (const r of forwardedReceipts) {
+    forwardedSmsMap.set(r.transactionId.replace(/[^A-Za-z0-9]/g, '').toUpperCase(), r);
+  }
+
+  const handleReviewTopup = async (
+    requestId: string,
+    decision: 'approved' | 'rejected',
+    defaultAmount?: number
+  ) => {
     if (reviewingTopupId) return;
+    let numericVerified: number | undefined = undefined;
+    if (decision === 'approved') {
+      const rawVal = verifiedAmounts[requestId] ?? (defaultAmount != null ? String(defaultAmount) : '');
+      numericVerified = Number(rawVal);
+      if (!Number.isFinite(numericVerified) || numericVerified <= 0) {
+        alert('Please enter the actual MoMo SMS amount received (in GH₵).');
+        return;
+      }
+    }
+
     setReviewingTopupId(requestId);
     try {
-      const res = await adminService.reviewManualTopup(requestId, decision);
+      const res = await adminService.reviewManualTopup(
+        requestId,
+        decision,
+        decision === 'rejected' ? 'Rejected: MoMo SMS amount or Transaction ID mismatch' : undefined,
+        numericVerified
+      );
       if (res.success) {
         await fetchRiders();
+      } else {
+        alert(res.error || 'Could not update deposit request.');
       }
     } finally {
       setReviewingTopupId(null);
@@ -185,12 +267,14 @@ export const AdminRidersPage: React.FC = () => {
     setSelectedRider(rider);
     setLoadingModalData(true);
     try {
-      const [docs, tripsResult] = await Promise.all([
+      const [docs, tripsResult, ratingsResult] = await Promise.all([
         adminService.getRiderDocuments(rider.id),
-        adminService.getTrips({ riderId: rider.id, pageSize: 10 })
+        adminService.getTrips({ riderId: rider.id, pageSize: 10 }),
+        adminService.getAllOrderRatings(rider.id)
       ]);
       setRiderDocs(docs);
       setRiderTrips(tripsResult.trips);
+      setRiderRatings(ratingsResult);
     } finally {
       setLoadingModalData(false);
     }
@@ -426,54 +510,159 @@ export const AdminRidersPage: React.FC = () => {
           </button>
         </div>
 
+        {/* Forward / Paste Admin MoMo SMS Box for Automatic TxID & Amount Comparison */}
+        <form
+          onSubmit={handleForwardMomoSms}
+          style={{
+            background: '#FFFFFF',
+            border: '1px solid #93C5FD',
+            borderRadius: 10,
+            padding: '10px 12px'
+          }}
+        >
+          <div style={{ fontSize: '0.78rem', fontWeight: 800, color: '#1E3A8A', marginBottom: 6 }}>
+            📲 Forward / Paste Your MoMo SMS Transaction Here for Automatic TxID &amp; Amount Comparison ({forwardedReceipts.length} Stored)
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <input
+              type="text"
+              value={forwardedSmsInput}
+              onChange={(e) => setForwardedSmsInput(e.target.value)}
+              placeholder='Paste MoMo SMS from your phone (e.g. "Payment received for GHS 15.00 from ... Transaction ID: 48291038472") or "TXID AMOUNT"'
+              style={{
+                flex: '1 1 280px',
+                padding: '7px 10px',
+                borderRadius: 8,
+                border: '1px solid #CBD5E1',
+                fontSize: '0.8rem'
+              }}
+            />
+            <button
+              type="submit"
+              className="admin-action-btn primary"
+              disabled={savingForwardedSms || !forwardedSmsInput.trim()}
+            >
+              {savingForwardedSms ? 'Comparing...' : 'Save & Compare TxID'}
+            </button>
+          </div>
+          {smsCompareFeedback && (
+            <div style={{ marginTop: 6, fontSize: '0.76rem', fontWeight: 700, color: smsCompareFeedback.startsWith('✅') ? '#065F46' : '#991B1B' }}>
+              {smsCompareFeedback}
+            </div>
+          )}
+        </form>
+
         {pendingTopups.length === 0 ? (
           <div style={{ fontSize: '0.8rem', color: '#475569' }}>
             No pending MoMo top-up requests right now. When a rider submits a MoMo Transaction ID, it will appear here for 1-click approval.
           </div>
         ) : (
-          pendingTopups.map((req) => (
-            <div
-              key={req.id}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                flexWrap: 'wrap',
-                gap: 10,
-                background: '#FFFFFF',
-                padding: '10px 12px',
-                borderRadius: 10,
-                border: '1px solid #BFDBFE'
-              }}
-            >
-              <div style={{ fontSize: '0.82rem' }}>
-                <strong>{req.riderName}</strong> ({req.riderPhone}) &bull;{' '}
-                <strong style={{ color: '#15803D' }}>GH₵ {req.amount.toFixed(2)}</strong> &bull;{' '}
-                <span>{req.momoNetwork}</span>
-                <div style={{ color: '#1E3A8A', fontSize: '0.78rem', fontWeight: 700, marginTop: 2 }}>
-                  Tx ID: {req.transactionId}
+          pendingTopups.map((req) => {
+            const cleanTx = req.transactionId.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+            const matchedSms = forwardedSmsMap.get(cleanTx);
+            const isExactMatch = matchedSms != null && Math.abs(matchedSms.smsAmount - req.amount) < 0.01;
+            const isAmountMismatch = matchedSms != null && Math.abs(matchedSms.smsAmount - req.amount) >= 0.01;
+            const verifyVal =
+              verifiedAmounts[req.id] ??
+              (matchedSms ? String(matchedSms.smsAmount) : String(req.amount));
+            const verifyNum = Number(verifyVal) || 0;
+            return (
+              <div
+                key={req.id}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 10,
+                  background: isAmountMismatch ? '#FEF2F2' : isExactMatch ? '#F0FDF4' : '#FFFFFF',
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  border: `1.5px solid ${isAmountMismatch ? '#DC2626' : isExactMatch ? '#16A34A' : '#BFDBFE'}`
+                }}
+              >
+                <div style={{ fontSize: '0.82rem' }}>
+                  <strong>{req.riderName}</strong> ({req.riderPhone}) &bull;{' '}
+                  <span>Rider Claimed: </span>
+                  <strong style={{ color: isAmountMismatch ? '#DC2626' : '#15803D' }}>
+                    GH₵ {req.amount.toFixed(2)}
+                  </strong>{' '}
+                  &bull; <span>{req.momoNetwork}</span>
+                  <div style={{ color: '#1E3A8A', fontSize: '0.78rem', fontWeight: 700, marginTop: 2 }}>
+                    Tx ID: {req.transactionId}
+                  </div>
+                  <div style={{ marginTop: 4, fontSize: '0.76rem', fontWeight: 800 }}>
+                    {isExactMatch ? (
+                      <span style={{ color: '#065F46' }}>
+                        ✅ Exact SMS Match (Your MoMo SMS: GH₵ {matchedSms.smsAmount.toFixed(2)})
+                      </span>
+                    ) : isAmountMismatch ? (
+                      <span style={{ color: '#DC2626' }}>
+                        🚨 CHEAT ALERT! Your forwarded MoMo SMS for this TxID is GH₵ {matchedSms.smsAmount.toFixed(2)} (Rider claimed GH₵ {req.amount.toFixed(2)})
+                      </span>
+                    ) : (
+                      <span style={{ color: '#64748B', fontWeight: 600 }}>
+                        ⏳ Paste your MoMo SMS above for automatic TxID comparison
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <div
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      background: '#FFFBEB',
+                      border: '1.5px solid #D97706',
+                      borderRadius: 8,
+                      padding: '4px 8px'
+                    }}
+                    title="Verify or adjust to the exact GHS amount received on your phone's MoMo SMS receipt"
+                  >
+                    <span style={{ fontSize: '0.73rem', fontWeight: 800, color: '#92400E', marginRight: 6 }}>
+                      Actual SMS GH₵:
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={5000}
+                      step="0.5"
+                      value={verifyVal}
+                      onChange={(e) =>
+                        setVerifiedAmounts((prev) => ({ ...prev, [req.id]: e.target.value }))
+                      }
+                      style={{
+                        width: 68,
+                        border: 'none',
+                        background: 'transparent',
+                        fontWeight: 800,
+                        fontSize: '0.88rem',
+                        color: '#0F172A',
+                        outline: 'none'
+                      }}
+                      aria-label="Actual MoMo SMS amount received"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="admin-action-btn success"
+                    disabled={reviewingTopupId === req.id || verifyNum <= 0}
+                    onClick={() => handleReviewTopup(req.id, 'approved', verifyNum)}
+                  >
+                    {reviewingTopupId === req.id ? '...' : `Approve & Credit GH₵ ${verifyNum.toFixed(2)}`}
+                  </button>
+                  <button
+                    type="button"
+                    className="admin-action-btn danger"
+                    disabled={reviewingTopupId === req.id}
+                    onClick={() => handleReviewTopup(req.id, 'rejected', req.amount)}
+                  >
+                    Reject
+                  </button>
                 </div>
               </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="admin-action-btn success"
-                  disabled={reviewingTopupId === req.id}
-                  onClick={() => handleReviewTopup(req.id, 'approved')}
-                >
-                  {reviewingTopupId === req.id ? '...' : `Approve & Credit GH₵ ${req.amount.toFixed(2)}`}
-                </button>
-                <button
-                  type="button"
-                  className="admin-action-btn danger"
-                  disabled={reviewingTopupId === req.id}
-                  onClick={() => handleReviewTopup(req.id, 'rejected')}
-                >
-                  Reject
-                </button>
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
 
@@ -1275,6 +1464,54 @@ export const AdminRidersPage: React.FC = () => {
                             Signed URL expired
                           </span>
                         )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Customer Ratings & Review Comments Section */}
+              <div style={{ marginBottom: 20 }}>
+                <h4 style={{ fontSize: '0.95rem', margin: '0 0 10px 0', color: 'var(--color-dark-navy)' }}>
+                  <i className="fa-solid fa-star" style={{ color: '#D97706', marginRight: 8 }} />
+                  <span>Customer Ratings &amp; Review Comments ({riderRatings.length})</span>
+                </h4>
+
+                {riderRatings.length === 0 ? (
+                  <p style={{ fontSize: '0.85rem', color: '#64748B' }}>
+                    No customer ratings or comments recorded for this rider yet.
+                  </p>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {riderRatings.map((rt) => (
+                      <div
+                        key={rt.id}
+                        style={{
+                          padding: '10px 12px',
+                          borderRadius: 10,
+                          border: '1px solid #E2E8F0',
+                          background: '#FAFCFF',
+                          fontSize: '0.83rem'
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                          <span
+                            style={{
+                              fontWeight: 800,
+                              color: rt.rating >= 4 ? '#065F46' : rt.rating === 3 ? '#B45309' : '#991B1B'
+                            }}
+                          >
+                            {'★'.repeat(rt.rating)}
+                            {'☆'.repeat(Math.max(0, 5 - rt.rating))} ({rt.rating}/5)
+                          </span>
+                          <span style={{ fontSize: '0.74rem', color: '#64748B' }}>
+                            Order <strong>{rt.orderReference}</strong> &bull; Customer: {rt.customerPhone} &bull;{' '}
+                            {new Date(rt.createdAt).toLocaleDateString()}
+                          </span>
+                        </div>
+                        <div style={{ color: '#0F172A', fontWeight: rt.reviewNote ? 600 : 400 }}>
+                          {rt.reviewNote ? `“${rt.reviewNote}”` : <span style={{ color: '#94A3B8', fontStyle: 'italic' }}>No written comment</span>}
+                        </div>
                       </div>
                     ))}
                   </div>

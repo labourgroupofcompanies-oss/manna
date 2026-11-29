@@ -6,6 +6,7 @@ import {
   MAX_STATION_CHANGES_PER_WEEK
 } from '../../utils';
 import { mediaUploadManager } from '../storage/mediaUploadManager';
+import { pushNotificationService } from '../firebase/pushNotificationService';
 import type {
   RiderProfile,
   RiderVerificationStatus,
@@ -420,7 +421,13 @@ export const riderService = {
   /**
    * Toggle rider online/offline availability
    */
-  async toggleAvailability(isAvailable: boolean): Promise<{ success: boolean; isAvailable: boolean; error?: string }> {
+  async toggleAvailability(isAvailable: boolean): Promise<{
+    success: boolean;
+    isAvailable: boolean;
+    insufficientBalance?: boolean;
+    walletBalance?: number;
+    error?: string;
+  }> {
     if (!isSupabaseConfigured || !supabase) {
       return { success: false, isAvailable, error: 'Supabase is not configured.' };
     }
@@ -431,11 +438,11 @@ export const riderService = {
         return { success: false, isAvailable, error: 'Authentication session expired.' };
       }
 
-      // Check if rider account is suspended before going online
+      // Check if rider account is suspended OR has < GH₵ 3.00 (0.00) wallet balance before going online
       if (isAvailable) {
         const { data: riderRec } = await supabase
           .from('riders')
-          .select('verification_status')
+          .select('verification_status, wallet_balance')
           .eq('user_id', userData.user.id)
           .maybeSingle();
 
@@ -444,6 +451,23 @@ export const riderService = {
             success: false,
             isAvailable: false,
             error: 'Your rider account has been suspended by administration. You cannot go online.'
+          };
+        }
+
+        const currentBalance = Number((riderRec as Record<string, unknown> | null)?.wallet_balance) || 0;
+        if (currentBalance < 3) {
+          // Ensure rider is forced offline in database
+          await supabase
+            .from('riders')
+            .update({ is_available: false })
+            .eq('user_id', userData.user.id);
+
+          return {
+            success: false,
+            isAvailable: false,
+            insufficientBalance: true,
+            walletBalance: currentBalance,
+            error: `Your account balance is GH₵ ${currentBalance.toFixed(2)}. You have been sent offline — please load at least GH₵ 3.00 into your wallet to go online and receive rides.`
           };
         }
       }
@@ -568,11 +592,30 @@ export const riderService = {
 
   /**
    * Fetch available customer orders for online riders (Privacy-Safe)
+   * Riders with < GH₵ 3.00 (0.00) wallet balance are automatically sent offline and receive 0 orders.
    */
   async getAvailableOrders(): Promise<AvailableOrderSummary[]> {
     if (!isSupabaseConfigured || !supabase) return [];
 
     try {
+      const currentRider = await this.getCurrentRider();
+      if (!currentRider) return [];
+
+      // If rider balance is 0.00 (< GH₵ 3.00), automatically send offline and block new rides
+      if ((currentRider.walletBalance ?? 0) < 3) {
+        if (currentRider.isAvailable) {
+          await supabase
+            .from('riders')
+            .update({ is_available: false })
+            .eq('id', currentRider.id);
+        }
+        return [];
+      }
+
+      if (!currentRider.isAvailable || ['suspended', 'rejected'].includes(currentRider.verificationStatus)) {
+        return [];
+      }
+
       // 1. Try secure RPC function (omits phone numbers, verifies rider is online, applies wave filter)
       const { data: rpcData, error: rpcError } = await supabase.rpc('get_available_orders');
 
@@ -593,10 +636,6 @@ export const riderService = {
       }
 
       // 2. Direct fallback query (protects customer phone and applies station wave filter client-side)
-      const currentRider = await this.getCurrentRider();
-      if (!currentRider || !currentRider.isAvailable || ['suspended', 'rejected'].includes(currentRider.verificationStatus)) {
-        return [];
-      }
 
       const { data, error } = await supabase
         .from('orders')
@@ -678,6 +717,7 @@ export const riderService = {
     success: boolean;
     order?: ActiveRiderOrder;
     insufficientBalance?: boolean;
+    autoOffline?: boolean;
     walletBalance?: number;
     freeRidesRemaining?: number;
     chargedAmount?: number;
@@ -698,19 +738,46 @@ export const riderService = {
       }
 
       if (!data || !data.success) {
+        const isInsufficient = data?.code === 'INSUFFICIENT_BALANCE';
         return {
           success: false,
-          insufficientBalance: data?.code === 'INSUFFICIENT_BALANCE',
+          insufficientBalance: isInsufficient,
+          autoOffline: Boolean(data?.auto_offline || data?.autoOffline || isInsufficient),
           walletBalance: data?.wallet_balance != null ? Number(data.wallet_balance) : undefined,
           error: data?.error || 'Order could not be accepted. It may have already been taken by another rider.'
         };
       }
 
+      let resolvedBalance: number | undefined =
+        data.walletBalance != null ? Number(data.walletBalance) : undefined;
+      let resolvedFreeRides: number | undefined =
+        data.freeRidesRemaining != null ? Number(data.freeRidesRemaining) : 0;
+      let resolvedCharge: number | undefined =
+        data.chargedAmount != null ? Number(data.chargedAmount) : 3;
+
+      // Sync latest rider profile if RPC did not return updated walletBalance directly
+      if (resolvedBalance === undefined) {
+        const freshProfile = await this.getCurrentRider();
+        if (freshProfile) {
+          resolvedBalance = freshProfile.walletBalance ?? 0;
+          resolvedFreeRides = freshProfile.freeRidesRemaining ?? 0;
+        }
+      }
+
+      // If rider balance is now < GH₵ 3.00 (e.g. 0.00), force them offline automatically
+      const shouldAutoOffline = Boolean(
+        data.autoOffline || data.auto_offline || (resolvedBalance !== undefined && resolvedBalance < 3)
+      );
+      if (shouldAutoOffline) {
+        await this.toggleAvailability(false).catch(() => {});
+      }
+
       return {
         success: true,
-        walletBalance: data.walletBalance != null ? Number(data.walletBalance) : undefined,
-        freeRidesRemaining: data.freeRidesRemaining != null ? Number(data.freeRidesRemaining) : undefined,
-        chargedAmount: data.chargedAmount != null ? Number(data.chargedAmount) : undefined,
+        autoOffline: shouldAutoOffline,
+        walletBalance: resolvedBalance,
+        freeRidesRemaining: resolvedFreeRides,
+        chargedAmount: resolvedCharge,
         order: {
           id: data.order.id,
           orderReference: data.order.orderReference,
@@ -1030,16 +1097,17 @@ export const riderService = {
     momoNetwork: string;
     senderPhone: string;
     transactionId: string;
-  }): Promise<{ success: boolean; message?: string; error?: string }> {
+  }): Promise<{ success: boolean; requestId?: string; message?: string; error?: string }> {
     if (!isSupabaseConfigured || !supabase) {
       return { success: false, error: 'Backend is not configured.' };
     }
     try {
+      const cleanTx = params.transactionId.trim().toUpperCase().replace(/\s+/g, '');
       const { data, error } = await supabase.rpc('submit_manual_topup_request', {
         p_amount: params.amount,
         p_momo_network: params.momoNetwork,
         p_sender_phone: params.senderPhone,
-        p_transaction_id: params.transactionId
+        p_transaction_id: cleanTx
       });
 
       if (error) {
@@ -1049,8 +1117,27 @@ export const riderService = {
         return { success: false, error: data?.error || 'Could not submit top-up.' };
       }
 
+      // Ensure a notification record is created for Admin & Rider when a rider sends a payment ID
+      try {
+        const rider = await this.getCurrentRider();
+        await pushNotificationService.notifyManualTopupSubmitted({
+          requestId: data.request_id as string | undefined,
+          riderId: rider?.id,
+          riderUserId: rider?.userId,
+          riderName: rider?.fullName || 'Rider',
+          riderPhone: rider?.phoneNumber || params.senderPhone,
+          amount: params.amount,
+          momoNetwork: params.momoNetwork,
+          transactionId: cleanTx,
+          skipAdminRecord: Boolean(data.notification_recorded)
+        });
+      } catch {
+        // Non-fatal if notification record was already created by the RPC
+      }
+
       return {
         success: true,
+        requestId: data.request_id as string | undefined,
         message:
           data.message ||
           'Top-up submitted! Manna Support will confirm your MoMo payment and credit your wallet shortly.'

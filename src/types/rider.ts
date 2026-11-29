@@ -121,3 +121,41 @@ export interface RefundRequestRecord {
   reviewNotes?: string | null;
   createdAt: string;
 }
+
+export interface ManualTopupRequestRecord {
+  id: string;
+  riderId: string;
+  riderName: string;
+  riderPhone: string;
+  amount: number;
+  claimedAmount?: number;
+  momoNetwork: string;
+  senderPhone: string;
+  transactionId: string;
+  status: 'pending' | 'approved' | 'rejected';
+  reviewNotes?: string | null;
+  reviewedAt?: string | null;
+  createdAt: string;
+}
+
+export interface AdminForwardedMomoReceipt {
+  id: string;
+  transactionId: string;
+  smsAmount: number;
+  senderInfo?: string | null;
+  rawSms: string;
+  createdAt: string;
+}
+
+export interface OrderRatingRecord {
+  id: string;
+  orderId: string;
+  orderReference: string;
+  riderId?: string | null;
+  riderName: string;
+  riderPhone: string;
+  customerPhone: string;
+  rating: number;
+  reviewNote?: string | null;
+  createdAt: string;
+}

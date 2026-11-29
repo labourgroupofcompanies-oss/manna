@@ -1,7 +1,16 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { adminService } from '../../services';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { adminService, pushNotificationService } from '../../services';
 import { Link, useRouter } from '../../router';
-import type { AdminOverviewStats, Order, RiderWithStats, Dispute, CustomerRecord } from '../../types';
+import type {
+  AdminOverviewStats,
+  Order,
+  RiderWithStats,
+  Dispute,
+  CustomerRecord,
+  ManualTopupRequestRecord,
+  AdminForwardedMomoReceipt,
+  OrderRatingRecord
+} from '../../types';
 import './AdminPages.css';
 
 export const AdminOverviewPage: React.FC = () => {
@@ -11,9 +20,20 @@ export const AdminOverviewPage: React.FC = () => {
   const [recentRiders, setRecentRiders] = useState<RiderWithStats[]>([]);
   const [recentDisputes, setRecentDisputes] = useState<Dispute[]>([]);
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
+  const [depositRecords, setDepositRecords] = useState<ManualTopupRequestRecord[]>([]);
+  const [forwardedReceipts, setForwardedReceipts] = useState<AdminForwardedMomoReceipt[]>([]);
+  const [ratings, setRatings] = useState<OrderRatingRecord[]>([]);
+  const [forwardedSmsInput, setForwardedSmsInput] = useState('');
+  const [savingForwardedSms, setSavingForwardedSms] = useState(false);
+  const [smsCompareFeedback, setSmsCompareFeedback] = useState<string | null>(null);
+  const [showPhoneWebhookGuide, setShowPhoneWebhookGuide] = useState(false);
+  const [reviewingTopupId, setReviewingTopupId] = useState<string | null>(null);
+  const [verifiedAmounts, setVerifiedAmounts] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const depositSectionRef = useRef<HTMLDivElement | null>(null);
+  const ratingsSectionRef = useRef<HTMLDivElement | null>(null);
 
   // Customer Numbers Modal
   const [showCustomersModal, setShowCustomersModal] = useState(false);
@@ -26,19 +46,43 @@ export const AdminOverviewPage: React.FC = () => {
     setError(null);
 
     try {
-      const [stats, ordersData, ridersData, disputesData, customersData] = await Promise.all([
-        adminService.getAdminMetrics(),
-        adminService.getTrips({ page: 1, pageSize: 6 }),
-        adminService.getAllRiders(),
-        adminService.getAllDisputes({ status: 'all' }),
-        adminService.getAllCustomers()
-      ]);
+      const [stats, ordersData, ridersData, disputesData, customersData, topupsData, smsReceiptsData, ratingsData] =
+        await Promise.all([
+          adminService.getAdminMetrics(),
+          adminService.getTrips({ page: 1, pageSize: 6 }),
+          adminService.getAllRiders(),
+          adminService.getAllDisputes({ status: 'all' }),
+          adminService.getAllCustomers(),
+          adminService.getAllManualTopups(30),
+          adminService.getForwardedMomoReceipts(),
+          adminService.getAllOrderRatings()
+        ]);
 
       setMetrics(stats);
       setRecentOrders(ordersData.trips);
       setRecentRiders(ridersData.slice(0, 5));
       setRecentDisputes(disputesData.slice(0, 5));
       setCustomers(customersData);
+      setDepositRecords(topupsData);
+      setForwardedReceipts(smsReceiptsData);
+      setRatings(ratingsData);
+
+      // Automatically pre-fill Actual SMS Amount box whenever a forwarded MoMo SMS matches a rider's TxID!
+      const receiptMap = new Map<string, number>();
+      for (const r of smsReceiptsData) {
+        receiptMap.set(r.transactionId.replace(/[^A-Za-z0-9]/g, '').toUpperCase(), r.smsAmount);
+      }
+      setVerifiedAmounts((prev) => {
+        const next = { ...prev };
+        for (const req of topupsData) {
+          const cleanTx = req.transactionId.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+          const matchedAmt = receiptMap.get(cleanTx);
+          if (matchedAmt != null) {
+            next[req.id] = String(matchedAmt);
+          }
+        }
+        return next;
+      });
     } catch (err: unknown) {
       const e = err as Error;
       setError(e.message || 'Failed to load dashboard metrics.');
@@ -52,10 +96,98 @@ export const AdminOverviewPage: React.FC = () => {
     loadData();
   }, [loadData]);
 
+  // Auto-refresh dashboard metrics & notification records when a realtime notification arrives
+  useEffect(() => {
+    const unsubscribe = pushNotificationService.subscribe(() => {
+      loadData(true);
+    });
+    return unsubscribe;
+  }, [loadData]);
+
+  const handleReviewTopup = async (
+    requestId: string,
+    decision: 'approved' | 'rejected',
+    defaultAmount?: number
+  ) => {
+    if (reviewingTopupId) return;
+    let numericVerified: number | undefined = undefined;
+    if (decision === 'approved') {
+      const rawVal = verifiedAmounts[requestId] ?? (defaultAmount != null ? String(defaultAmount) : '');
+      numericVerified = Number(rawVal);
+      if (!Number.isFinite(numericVerified) || numericVerified <= 0) {
+        alert('Please enter the actual MoMo SMS amount received (in GH₵).');
+        return;
+      }
+    }
+
+    setReviewingTopupId(requestId);
+    try {
+      const res = await adminService.reviewManualTopup(
+        requestId,
+        decision,
+        decision === 'rejected' ? 'Rejected: MoMo SMS amount or Transaction ID mismatch' : undefined,
+        numericVerified
+      );
+      if (res.success) {
+        await loadData(true);
+      } else {
+        alert(res.error || 'Could not update deposit request.');
+      }
+    } finally {
+      setReviewingTopupId(null);
+    }
+  };
+
   const handleCopyPhone = (phone: string) => {
     navigator.clipboard?.writeText(phone);
     setCopiedPhone(phone);
     setTimeout(() => setCopiedPhone(null), 2000);
+  };
+
+  const handleForwardMomoSms = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!forwardedSmsInput.trim() || savingForwardedSms) return;
+    setSavingForwardedSms(true);
+    setSmsCompareFeedback(null);
+    try {
+      const res = await adminService.forwardMomoSmsToSystem(forwardedSmsInput);
+      if (!res.success) {
+        setSmsCompareFeedback(`⚠️ ${res.error}`);
+        return;
+      }
+      setForwardedSmsInput('');
+      await loadData(true);
+      const summary = res.parsedReceipts
+        .map((r) => `TxID ${r.transactionId} (GH₵ ${r.smsAmount.toFixed(2)})`)
+        .join(', ');
+      setSmsCompareFeedback(
+        `✅ Forwarded ${res.savedCount} MoMo SMS receipt${res.savedCount > 1 ? 's' : ''} to system: ${summary}. Automatically compared against rider Payment IDs below!`
+      );
+    } finally {
+      setSavingForwardedSms(false);
+    }
+  };
+
+  // Lookup map: normalized Transaction ID -> Admin's Forwarded MoMo SMS Receipt
+  const forwardedSmsMap = new Map<string, AdminForwardedMomoReceipt>();
+  for (const r of forwardedReceipts) {
+    forwardedSmsMap.set(r.transactionId.replace(/[^A-Za-z0-9]/g, '').toUpperCase(), r);
+  }
+
+  const handleAutoApproveExactMatches = async () => {
+    const exactMatches = depositRecords.filter((req) => {
+      if (req.status !== 'pending') return false;
+      const cleanTx = req.transactionId.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+      const smsRec = forwardedSmsMap.get(cleanTx);
+      return smsRec != null && Math.abs(smsRec.smsAmount - req.amount) < 0.01;
+    });
+    if (exactMatches.length === 0) return;
+
+    for (const req of exactMatches) {
+      await adminService.reviewManualTopup(req.id, 'approved', 'Auto-verified via forwarded MoMo SMS match', req.amount);
+    }
+    await loadData(true);
+    setSmsCompareFeedback(`✅ Auto-approved and credited ${exactMatches.length} exact MoMo SMS match(es)!`);
   };
 
   const filteredCustomers = customers.filter((c) =>
@@ -77,6 +209,28 @@ export const AdminOverviewPage: React.FC = () => {
   const pendingVerificationCount = metrics?.pendingRiders ?? 0;
   const openDisputesCount = metrics?.openDisputes ?? 0;
 
+  // Deposit requests & unique riders who requested deposit
+  const pendingDepositRecords = depositRecords.filter((d) => d.status === 'pending');
+  const approvedDepositRecords = depositRecords.filter((d) => d.status === 'approved');
+  const pendingDepositCount = metrics?.pendingDepositRequests ?? pendingDepositRecords.length;
+  const totalDepositRequestsCount = metrics?.totalDepositRequests ?? depositRecords.length;
+  const uniqueDepositRidersFromList = new Set(depositRecords.map((d) => d.riderId).filter(Boolean)).size;
+  const depositRidersCount =
+    metrics?.depositRidersCount && metrics.depositRidersCount > 0
+      ? metrics.depositRidersCount
+      : uniqueDepositRidersFromList;
+  const pendingDepositRidersCount =
+    metrics?.pendingDepositRidersCount ??
+    new Set(pendingDepositRecords.map((d) => d.riderId).filter(Boolean)).size;
+
+  const scrollToDepositRecords = () => {
+    if (depositSectionRef.current) {
+      depositSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      navigate('/portal/riders');
+    }
+  };
+
   return (
     <div>
       {/* Human Welcome & Operations Status Hero */}
@@ -91,10 +245,12 @@ export const AdminOverviewPage: React.FC = () => {
               {onlineCount > 0 ? (
                 <span>
                   🟢 <strong>{onlineCount} riders online</strong> across Kadjebi • {pendingTrips} trip{pendingTrips !== 1 ? 's' : ''} waiting
+                  {pendingDepositCount > 0 ? ` • 💰 ${pendingDepositCount} deposit request${pendingDepositCount !== 1 ? 's' : ''} pending` : ''}
                 </span>
               ) : (
                 <span>
                   ⚠️ No riders currently online • {pendingTrips} pending order{pendingTrips !== 1 ? 's' : ''}
+                  {pendingDepositCount > 0 ? ` • 💰 ${pendingDepositCount} deposit request${pendingDepositCount !== 1 ? 's' : ''} pending` : ''}
                 </span>
               )}
             </div>
@@ -140,6 +296,28 @@ export const AdminOverviewPage: React.FC = () => {
           )}
         </Link>
 
+        <button
+          type="button"
+          className="admin-quick-action-pill"
+          onClick={scrollToDepositRecords}
+        >
+          <i className="fa-solid fa-money-bill-transfer" />
+          <span>Rider Deposit Requests</span>
+          <span className={`admin-action-counter ${pendingDepositCount > 0 ? 'alert' : ''}`}>
+            {depositRidersCount}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          className="admin-quick-action-pill"
+          onClick={() => ratingsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+        >
+          <i className="fa-solid fa-star" style={{ color: '#D97706' }} />
+          <span>Ratings &amp; Comments</span>
+          <span className="admin-action-counter">{ratings.length}</span>
+        </button>
+
         <Link href="/portal/disputes" className="admin-quick-action-pill">
           <i className="fa-solid fa-scale-balanced" />
           <span>Open Disputes</span>
@@ -159,8 +337,117 @@ export const AdminOverviewPage: React.FC = () => {
         </Link>
       </div>
 
-      {/* Executive 4-Card KPI Summary Strip */}
+      {/* Requested 4 Live Operations Cards + Existing Dashboard KPI Cards */}
       <div className="admin-grid-metrics">
+        {/* 1. TOTAL ONLINE RIDERS */}
+        <div
+          className="admin-metric-card accent-green interactive"
+          onClick={() => navigate('/portal/riders')}
+          title="Click to view online riders in Rider Fleet"
+        >
+          <div className="admin-metric-header">
+            <span className="admin-metric-label">Total Online Riders</span>
+            <span className="admin-metric-icon">
+              <i className="fa-solid fa-motorcycle" style={{ color: '#059669' }} />
+            </span>
+          </div>
+          <div className="admin-metric-value" style={{ color: '#059669' }}>
+            {onlineCount}
+            <span style={{ fontSize: '0.9rem', fontWeight: 600, color: '#64748B', marginLeft: 4 }}>
+              / {metrics?.totalRiders ?? 0}
+            </span>
+          </div>
+          <span className="admin-metric-subtext">
+            {metrics?.offlineRiders ?? 0} offline &bull; Active on duty now
+          </span>
+        </div>
+
+        {/* 2. PENDING ORDERS */}
+        <div
+          className="admin-metric-card accent-amber interactive"
+          onClick={() => navigate('/portal/trips')}
+          title="Click to inspect pending customer orders"
+        >
+          <div className="admin-metric-header">
+            <span className="admin-metric-label">Pending Orders</span>
+            <span className="admin-metric-icon">
+              <i className="fa-solid fa-clock" style={{ color: '#D97706' }} />
+            </span>
+          </div>
+          <div className="admin-metric-value" style={{ color: pendingTrips > 0 ? '#D97706' : 'var(--color-dark-navy)' }}>
+            {pendingTrips}
+          </div>
+          <span className="admin-metric-subtext">
+            Awaiting rider acceptance &bull; {metrics?.acceptedOrders ?? 0} active
+          </span>
+        </div>
+
+        {/* 3. PENDING VERIFIED RIDERS */}
+        <div
+          className="admin-metric-card accent-amber interactive"
+          onClick={() => navigate('/portal/verification')}
+          title="Click to review riders awaiting verification"
+        >
+          <div className="admin-metric-header">
+            <span className="admin-metric-label">Pending Verified Riders</span>
+            <span className="admin-metric-icon">
+              <i className="fa-solid fa-id-card" style={{ color: '#D97706' }} />
+            </span>
+          </div>
+          <div
+            className="admin-metric-value"
+            style={{ color: pendingVerificationCount > 0 ? '#D97706' : 'var(--color-dark-navy)' }}
+          >
+            {pendingVerificationCount}
+          </div>
+          <span className="admin-metric-subtext">
+            {metrics?.verifiedRiders ?? 0} approved &bull; Tap to verify &rarr;
+          </span>
+        </div>
+
+        {/* 4. INDICATION OF TOTAL NUMBER OF RIDERS WHO REQUESTED FOR DEPOSIT */}
+        <div
+          className="admin-metric-card accent-amber interactive"
+          onClick={scrollToDepositRecords}
+          style={
+            pendingDepositCount > 0
+              ? { border: '1.5px solid #D97706', backgroundColor: '#FFFBEB' }
+              : undefined
+          }
+          title="Click to view rider deposit requests and Payment ID notification records"
+        >
+          <div className="admin-metric-header">
+            <span
+              className="admin-metric-label"
+              style={pendingDepositCount > 0 ? { color: '#B45309', fontWeight: 800 } : undefined}
+            >
+              Riders Deposit Requests
+            </span>
+            <span className="admin-metric-icon">
+              <i
+                className="fa-solid fa-money-bill-transfer"
+                style={{ color: pendingDepositCount > 0 ? '#D97706' : 'var(--color-primary)' }}
+              />
+            </span>
+          </div>
+          <div
+            className="admin-metric-value"
+            style={{ color: pendingDepositCount > 0 ? '#D97706' : 'var(--color-dark-navy)' }}
+          >
+            {depositRidersCount}
+            <span style={{ fontSize: '0.85rem', fontWeight: 600, color: '#64748B', marginLeft: 6 }}>
+              rider{depositRidersCount !== 1 ? 's' : ''} ({totalDepositRequestsCount} req{totalDepositRequestsCount !== 1 ? 's' : ''})
+            </span>
+          </div>
+          <span className="admin-metric-subtext">
+            <strong style={{ color: pendingDepositCount > 0 ? '#B45309' : '#059669' }}>
+              {pendingDepositCount} pending ({pendingDepositRidersCount} rider{pendingDepositRidersCount !== 1 ? 's' : ''})
+            </strong>{' '}
+            &bull; {approvedDepositRecords.length} approved
+          </span>
+        </div>
+
+        {/* 5. EXISTING CARD: TOTAL TRIPS */}
         <div className="admin-metric-card accent-blue">
           <div className="admin-metric-header">
             <span className="admin-metric-label">Total Trips</span>
@@ -174,25 +461,30 @@ export const AdminOverviewPage: React.FC = () => {
           </span>
         </div>
 
-        <div className="admin-metric-card accent-green">
+        {/* 6. EXISTING CARD: VERIFIED / REGISTERED RIDERS */}
+        <div
+          className="admin-metric-card accent-blue interactive"
+          onClick={() => navigate('/portal/riders')}
+          title="Click to manage rider fleet"
+        >
           <div className="admin-metric-header">
-            <span className="admin-metric-label">Online Riders</span>
+            <span className="admin-metric-label">Verified Riders</span>
             <span className="admin-metric-icon">
-              <i className="fa-solid fa-motorcycle" style={{ color: '#059669' }} />
+              <i className="fa-solid fa-shield-halved" style={{ color: 'var(--color-primary)' }} />
             </span>
           </div>
-          <div className="admin-metric-value" style={{ color: '#059669' }}>
-            {metrics?.onlineRiders ?? 0}
+          <div className="admin-metric-value">
+            {metrics?.verifiedRiders ?? 0}
             <span style={{ fontSize: '0.9rem', fontWeight: 600, color: '#64748B', marginLeft: 4 }}>
               / {metrics?.totalRiders ?? 0}
             </span>
           </div>
           <span className="admin-metric-subtext">
-            {metrics?.verifiedRiders ?? 0} verified &bull; {metrics?.pendingRiders ?? 0} pending
+            {metrics?.suspendedRiders ?? 0} suspended &bull; Fleet directory &rarr;
           </span>
         </div>
 
-        {/* CLICKABLE REGISTERED CUSTOMERS CARD */}
+        {/* 7. EXISTING CARD: CLICKABLE REGISTERED CUSTOMERS CARD */}
         <div
           className="admin-metric-card accent-blue interactive"
           onClick={() => setShowCustomersModal(true)}
@@ -219,6 +511,7 @@ export const AdminOverviewPage: React.FC = () => {
           </span>
         </div>
 
+        {/* 8. EXISTING CARD: OPEN DISPUTES */}
         <div className="admin-metric-card accent-red">
           <div className="admin-metric-header">
             <span className="admin-metric-label">Open Disputes</span>
@@ -232,6 +525,691 @@ export const AdminOverviewPage: React.FC = () => {
           <span className="admin-metric-subtext">
             {metrics?.cancelledOrders ?? 0} cancelled trips overall
           </span>
+        </div>
+      </div>
+
+      {/* Payment ID & Deposit Notification Records Section on Dashboard */}
+      <div className="admin-card" ref={depositSectionRef}>
+        <div className="admin-card-header">
+          <div>
+            <h2 className="admin-card-title">
+              <i className="fa-solid fa-bell" style={{ color: pendingDepositCount > 0 ? '#D97706' : 'var(--color-primary)' }} />
+              <span>Rider Deposit &amp; Payment ID Notification Records ({depositRecords.length})</span>
+              {pendingDepositCount > 0 && (
+                <span className="status-badge pending" style={{ marginLeft: 6 }}>
+                  {pendingDepositCount} Pending Approval
+                </span>
+              )}
+            </h2>
+            <div style={{ fontSize: '0.78rem', color: '#64748B', marginTop: 2 }}>
+              Live notification records created whenever a rider sends a MoMo Payment / Transaction ID for deposit ({depositRidersCount} rider{depositRidersCount !== 1 ? 's' : ''} total)
+            </div>
+          </div>
+          <Link href="/portal/riders" className="admin-action-btn primary">
+            MoMo Settings &amp; Fleet →
+          </Link>
+        </div>
+
+        <div className="admin-card-body" style={{ padding: 16 }}>
+          {/* Forward / Paste Admin MoMo SMS Box for Automatic Transaction ID & Amount Comparison */}
+          <form
+            onSubmit={handleForwardMomoSms}
+            style={{
+              background: '#F8FAFF',
+              border: '1.5px solid #BFDBFE',
+              borderRadius: 12,
+              padding: 14,
+              marginBottom: 16
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
+              <div style={{ fontWeight: 800, fontSize: '0.86rem', color: '#1E3A8A' }}>
+                <i className="fa-solid fa-mobile-screen-button" style={{ marginRight: 6 }} />
+                📲 Forward / Paste Your MoMo SMS Transaction Here for Automatic TxID &amp; Amount Comparison
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: '0.74rem', color: '#475569', fontWeight: 600 }}>
+                  {forwardedReceipts.length} SMS Receipt{forwardedReceipts.length !== 1 ? 's' : ''} Stored
+                </span>
+                <button
+                  type="button"
+                  className="admin-action-btn"
+                  style={{ padding: '3px 9px', fontSize: '0.72rem', minHeight: 28 }}
+                  onClick={() => setShowPhoneWebhookGuide((prev) => !prev)}
+                >
+                  <i className="fa-solid fa-link" style={{ marginRight: 4 }} />
+                  {showPhoneWebhookGuide ? 'Hide Phone Auto-Forward Setup' : 'Auto-Forward from Phone Setup'}
+                </button>
+              </div>
+            </div>
+
+            {showPhoneWebhookGuide && (
+              <div
+                style={{
+                  background: '#FFFFFF',
+                  border: '1px solid #93C5FD',
+                  borderRadius: 10,
+                  padding: '10px 12px',
+                  marginBottom: 10,
+                  fontSize: '0.78rem',
+                  color: '#1E293B',
+                  lineHeight: 1.45
+                }}
+              >
+                <div style={{ fontWeight: 800, color: '#1E3A8A', marginBottom: 4 }}>
+                  🤖 How to Auto-Forward MoMo SMS from Your Android Phone Automatically:
+                </div>
+                <ol style={{ margin: '0 0 8px 18px', padding: 0 }}>
+                  <li>
+                    Install any free <strong>SMS Forwarder (Incoming SMS to Webhook)</strong> app on the Android phone that receives MoMo payments.
+                  </li>
+                  <li>
+                    Create a rule for sender <strong>MobileMoney</strong> / <strong>MTN MoMo</strong> / <strong>Telecel</strong> containing <code>Transaction ID</code>.
+                  </li>
+                  <li>
+                    Set Webhook Method to <strong>POST</strong> and URL to:
+                    <div style={{ marginTop: 3, marginBottom: 4 }}>
+                      <code style={{ background: '#F1F5F9', padding: '2px 6px', borderRadius: 4, wordBreak: 'break-all', fontWeight: 700 }}>
+                        {`${import.meta.env.VITE_SUPABASE_URL || 'https://YOUR_PROJECT.supabase.co'}/rest/v1/rpc/ingest_forwarded_momo_sms`}
+                      </code>
+                    </div>
+                  </li>
+                  <li>
+                    Add Headers:
+                    <div style={{ marginTop: 2, marginBottom: 4 }}>
+                      <code style={{ background: '#F1F5F9', padding: '2px 6px', borderRadius: 4, display: 'inline-block' }}>
+                        Content-Type: application/json
+                      </code>{' '}
+                      and{' '}
+                      <code style={{ background: '#F1F5F9', padding: '2px 6px', borderRadius: 4, display: 'inline-block', wordBreak: 'break-all' }}>
+                        apikey: {import.meta.env.VITE_SUPABASE_ANON_KEY || 'YOUR_SUPABASE_ANON_KEY'}
+                      </code>
+                    </div>
+                  </li>
+                  <li>
+                    Set JSON Body to: <code style={{ background: '#F1F5F9', padding: '2px 6px', borderRadius: 4 }}>{`{"p_raw_sms": "%sms%"}`}</code> (or <code style={{ background: '#F1F5F9', padding: '2px 6px', borderRadius: 4 }}>{`{"p_raw_sms": "{sms}"}`}</code>)
+                  </li>
+                </ol>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <input
+                type="text"
+                value={forwardedSmsInput}
+                onChange={(e) => setForwardedSmsInput(e.target.value)}
+                placeholder='Paste MoMo SMS from your phone (e.g. "Payment received for GHS 15.00 from ... Transaction ID: 48291038472") or "TXID AMOUNT"'
+                style={{
+                  flex: '1 1 320px',
+                  padding: '9px 12px',
+                  borderRadius: 8,
+                  border: '1px solid #93C5FD',
+                  fontSize: '0.83rem'
+                }}
+              />
+              <button
+                type="submit"
+                className="admin-action-btn primary"
+                disabled={savingForwardedSms || !forwardedSmsInput.trim()}
+              >
+                <i className="fa-solid fa-magnifying-glass-dollar" style={{ marginRight: 6 }} />
+                {savingForwardedSms ? 'Comparing...' : 'Save & Compare TxID'}
+              </button>
+              {depositRecords.some((req) => {
+                if (req.status !== 'pending') return false;
+                const cleanTx = req.transactionId.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+                const smsRec = forwardedSmsMap.get(cleanTx);
+                return smsRec != null && Math.abs(smsRec.smsAmount - req.amount) < 0.01;
+              }) && (
+                <button
+                  type="button"
+                  className="admin-action-btn success"
+                  onClick={handleAutoApproveExactMatches}
+                >
+                  ⚡ Auto-Credit Exact Matches
+                </button>
+              )}
+            </div>
+
+            {smsCompareFeedback && (
+              <div
+                style={{
+                  marginTop: 8,
+                  padding: '7px 10px',
+                  borderRadius: 8,
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  background: smsCompareFeedback.startsWith('✅') ? '#ECFDF5' : '#FEF2F2',
+                  color: smsCompareFeedback.startsWith('✅') ? '#065F46' : '#991B1B',
+                  border: `1px solid ${smsCompareFeedback.startsWith('✅') ? '#A7F3D0' : '#FECACA'}`
+                }}
+              >
+                {smsCompareFeedback}
+              </div>
+            )}
+
+            {forwardedReceipts.length > 0 && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
+                {forwardedReceipts.slice(0, 6).map((sms) => (
+                  <span
+                    key={sms.transactionId}
+                    style={{
+                      fontSize: '0.72rem',
+                      background: '#FFFFFF',
+                      border: '1px solid #CBD5E1',
+                      borderRadius: 6,
+                      padding: '3px 8px',
+                      fontFamily: 'monospace',
+                      fontWeight: 700,
+                      color: '#0F172A'
+                    }}
+                    title={sms.rawSms}
+                  >
+                    📲 {sms.transactionId}: <strong style={{ color: '#059669' }}>GH₵ {sms.smsAmount.toFixed(2)}</strong>
+                  </span>
+                ))}
+              </div>
+            )}
+          </form>
+
+          {depositRecords.length === 0 ? (
+            <div style={{ fontSize: '0.84rem', color: '#64748B', padding: '8px 4px' }}>
+              No payment ID deposit notification records yet. When a rider submits a MoMo Payment ID, a notification record will appear here and in the notification bell immediately.
+            </div>
+          ) : (
+            <>
+              {/* Desktop Table View */}
+              <div className="admin-desktop-table-view">
+                <div className="admin-table-wrap">
+                  <table className="admin-table">
+                    <thead>
+                      <tr>
+                        <th>Rider</th>
+                        <th>Phone</th>
+                        <th>Payment ID (TxID)</th>
+                        <th>Rider Claimed</th>
+                        <th>MoMo SMS Comparison</th>
+                        <th>Status</th>
+                        <th>Submitted</th>
+                        <th>Verify Actual SMS Amount &amp; Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {depositRecords.slice(0, 8).map((req) => {
+                        const cleanTx = req.transactionId.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+                        const matchedSms = forwardedSmsMap.get(cleanTx);
+                        const claimedVal = req.claimedAmount ?? req.amount;
+                        const isExactMatch =
+                          matchedSms != null && Math.abs(matchedSms.smsAmount - claimedVal) < 0.01;
+                        const isAmountMismatch =
+                          matchedSms != null && Math.abs(matchedSms.smsAmount - claimedVal) >= 0.01;
+
+                        const verifyVal =
+                          verifiedAmounts[req.id] ??
+                          (matchedSms ? String(matchedSms.smsAmount) : String(req.amount));
+                        const verifyNum = Number(verifyVal) || 0;
+                        return (
+                          <tr
+                            key={req.id}
+                            style={
+                              isAmountMismatch && req.status === 'pending'
+                                ? { backgroundColor: '#FEF2F2' }
+                                : isExactMatch && req.status === 'pending'
+                                ? { backgroundColor: '#F0FDF4' }
+                                : undefined
+                            }
+                          >
+                            <td style={{ fontWeight: 700 }}>{req.riderName}</td>
+                            <td>
+                              <button
+                                type="button"
+                                className="admin-copy-pill"
+                                onClick={() => handleCopyPhone(req.riderPhone)}
+                                title="Click to copy phone"
+                              >
+                                {req.riderPhone}
+                                <i className={`fa-solid ${copiedPhone === req.riderPhone ? 'fa-check' : 'fa-copy'}`} />
+                              </button>
+                            </td>
+                            <td>
+                              <span
+                                style={{
+                                  fontFamily: 'monospace',
+                                  fontWeight: 800,
+                                  color: '#1E3A8A',
+                                  background: '#EFF6FF',
+                                  border: '1px solid #BFDBFE',
+                                  padding: '3px 8px',
+                                  borderRadius: 6
+                                }}
+                              >
+                                {req.transactionId}
+                              </span>
+                              <div style={{ fontSize: '0.7rem', color: '#64748B', marginTop: 2 }}>
+                                {req.momoNetwork}
+                              </div>
+                            </td>
+                            <td style={{ fontWeight: 800, color: isAmountMismatch ? '#DC2626' : '#059669' }}>
+                              GH₵ {claimedVal.toFixed(2)}
+                              {req.status === 'approved' && req.claimedAmount && req.claimedAmount !== req.amount && (
+                                <div style={{ fontSize: '0.72rem', color: '#B45309' }}>
+                                  Credited: GH₵ {req.amount.toFixed(2)}
+                                </div>
+                              )}
+                            </td>
+                            <td>
+                              {isExactMatch ? (
+                                <span
+                                  style={{
+                                    display: 'inline-block',
+                                    background: '#ECFDF5',
+                                    color: '#065F46',
+                                    border: '1px solid #A7F3D0',
+                                    borderRadius: 8,
+                                    padding: '4px 8px',
+                                    fontSize: '0.75rem',
+                                    fontWeight: 800
+                                  }}
+                                >
+                                  ✅ Exact Match (SMS: GH₵ {matchedSms.smsAmount.toFixed(2)})
+                                </span>
+                              ) : isAmountMismatch ? (
+                                <div
+                                  style={{
+                                    background: '#FEE2E2',
+                                    color: '#991B1B',
+                                    border: '1.5px solid #DC2626',
+                                    borderRadius: 8,
+                                    padding: '4px 8px',
+                                    fontSize: '0.75rem',
+                                    fontWeight: 800
+                                  }}
+                                >
+                                  🚨 CHEAT ALERT! Your SMS is GH₵ {matchedSms.smsAmount.toFixed(2)} (Claimed GH₵ {claimedVal.toFixed(2)})
+                                </div>
+                              ) : (
+                                <span style={{ fontSize: '0.75rem', color: '#64748B' }}>
+                                  ⏳ Paste SMS above to compare
+                                </span>
+                              )}
+                            </td>
+                            <td>
+                              <span className={`status-badge ${req.status === 'approved' ? 'completed' : req.status === 'rejected' ? 'cancelled' : 'pending'}`}>
+                                {req.status}
+                              </span>
+                            </td>
+                            <td style={{ color: '#64748B', fontSize: '0.8rem' }}>
+                              {new Date(req.createdAt).toLocaleString([], {
+                                month: 'short',
+                                day: 'numeric',
+                                hour: '2-digit',
+                                minute: '2-digit'
+                              })}
+                            </td>
+                            <td>
+                              {req.status === 'pending' ? (
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                  <div
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      background: '#FFFBEB',
+                                      border: '1.5px solid #D97706',
+                                      borderRadius: 8,
+                                      padding: '2px 6px'
+                                    }}
+                                    title="Enter the exact GHS amount shown on your phone's MoMo SMS receipt for this TxID"
+                                  >
+                                    <span style={{ fontSize: '0.7rem', fontWeight: 800, color: '#92400E', marginRight: 4 }}>
+                                      SMS GH₵
+                                    </span>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      max={5000}
+                                      step="0.5"
+                                      value={verifyVal}
+                                      onChange={(e) =>
+                                        setVerifiedAmounts((prev) => ({ ...prev, [req.id]: e.target.value }))
+                                      }
+                                      style={{
+                                        width: 58,
+                                        border: 'none',
+                                        background: 'transparent',
+                                        fontWeight: 800,
+                                        fontSize: '0.82rem',
+                                        color: '#0F172A',
+                                        outline: 'none'
+                                      }}
+                                      aria-label="Actual MoMo SMS amount received"
+                                    />
+                                  </div>
+                                  <button
+                                    type="button"
+                                    className="admin-action-btn success"
+                                    style={{ padding: '4px 10px', fontSize: '0.75rem', minHeight: 30 }}
+                                    disabled={reviewingTopupId === req.id || verifyNum <= 0}
+                                    onClick={() => handleReviewTopup(req.id, 'approved', verifyNum)}
+                                  >
+                                    {reviewingTopupId === req.id ? '...' : `Credit GH₵ ${verifyNum.toFixed(2)}`}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="admin-action-btn danger"
+                                    style={{ padding: '4px 10px', fontSize: '0.75rem', minHeight: 30 }}
+                                    disabled={reviewingTopupId === req.id}
+                                    onClick={() => handleReviewTopup(req.id, 'rejected', req.amount)}
+                                  >
+                                    Reject
+                                  </button>
+                                </div>
+                              ) : (
+                                <span style={{ fontSize: '0.75rem', color: '#64748B' }}>
+                                  {req.status === 'approved' ? `Credited GH₵ ${req.amount.toFixed(2)}` : 'Rejected'}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Mobile Cards View */}
+              <div className="admin-mobile-card-list">
+                {depositRecords.slice(0, 8).map((req) => {
+                  const cleanTx = req.transactionId.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+                  const matchedSms = forwardedSmsMap.get(cleanTx);
+                  const claimedVal = req.claimedAmount ?? req.amount;
+                  const isExactMatch =
+                    matchedSms != null && Math.abs(matchedSms.smsAmount - claimedVal) < 0.01;
+                  const isAmountMismatch =
+                    matchedSms != null && Math.abs(matchedSms.smsAmount - claimedVal) >= 0.01;
+                  const verifyVal =
+                    verifiedAmounts[req.id] ??
+                    (matchedSms ? String(matchedSms.smsAmount) : String(req.amount));
+
+                  return (
+                    <div key={req.id} className="admin-mobile-card">
+                      <div className="admin-mcard-top">
+                        <span className="admin-mcard-title">{req.riderName}</span>
+                        <span className={`status-badge ${req.status === 'approved' ? 'completed' : req.status === 'rejected' ? 'cancelled' : 'pending'}`}>
+                          {req.status}
+                        </span>
+                      </div>
+                      <div className="admin-mcard-body">
+                        <div className="admin-mcard-row">
+                          <span className="admin-mcard-label">Payment ID (TxID):</span>
+                          <span
+                            className="admin-mcard-value"
+                            style={{ fontFamily: 'monospace', fontWeight: 800, color: '#1E3A8A' }}
+                          >
+                            {req.transactionId}
+                          </span>
+                        </div>
+                        <div className="admin-mcard-row">
+                          <span className="admin-mcard-label">Rider Claimed:</span>
+                          <span className="admin-mcard-value" style={{ color: isAmountMismatch ? '#DC2626' : '#059669', fontWeight: 800 }}>
+                            GH₵ {claimedVal.toFixed(2)} ({req.momoNetwork})
+                          </span>
+                        </div>
+                        <div className="admin-mcard-row">
+                          <span className="admin-mcard-label">SMS Comparison:</span>
+                          <span className="admin-mcard-value" style={{ fontWeight: 800 }}>
+                            {isExactMatch ? (
+                              <span style={{ color: '#059669' }}>✅ Exact Match (GH₵ {matchedSms.smsAmount.toFixed(2)})</span>
+                            ) : isAmountMismatch ? (
+                              <span style={{ color: '#DC2626' }}>
+                                🚨 CHEAT! SMS is GH₵ {matchedSms.smsAmount.toFixed(2)}
+                              </span>
+                            ) : (
+                              <span style={{ color: '#64748B' }}>⏳ Paste SMS to compare</span>
+                            )}
+                          </span>
+                        </div>
+                        <div className="admin-mcard-row">
+                          <span className="admin-mcard-label">Rider Phone:</span>
+                          <button
+                            type="button"
+                            className="admin-copy-pill"
+                            onClick={() => handleCopyPhone(req.riderPhone)}
+                          >
+                            {req.riderPhone}
+                            <i className={`fa-solid ${copiedPhone === req.riderPhone ? 'fa-check' : 'fa-copy'}`} />
+                          </button>
+                        </div>
+                      </div>
+                      {req.status === 'pending' && (
+                        <div className="admin-mcard-actions" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+                          <div
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              background: '#FFFBEB',
+                              border: '1.5px solid #D97706',
+                              borderRadius: 8,
+                              padding: '6px 10px'
+                            }}
+                          >
+                            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#92400E' }}>
+                              Actual MoMo SMS Amount (GH₵):
+                            </span>
+                            <input
+                              type="number"
+                              min={1}
+                              max={5000}
+                              step="0.5"
+                              value={verifyVal}
+                              onChange={(e) =>
+                                setVerifiedAmounts((prev) => ({ ...prev, [req.id]: e.target.value }))
+                              }
+                              style={{
+                                width: 76,
+                                padding: '4px 6px',
+                                borderRadius: 6,
+                                border: '1px solid #D97706',
+                                fontWeight: 800,
+                                fontSize: '0.88rem',
+                                textAlign: 'right'
+                              }}
+                              aria-label="Actual MoMo SMS amount received"
+                            />
+                          </div>
+                          <div style={{ display: 'flex', gap: 8 }}>
+                            <button
+                              type="button"
+                              className="admin-action-btn success"
+                              style={{ flex: 1 }}
+                              disabled={reviewingTopupId === req.id}
+                              onClick={() => handleReviewTopup(req.id, 'approved', Number(verifyVal) || req.amount)}
+                            >
+                              {reviewingTopupId === req.id
+                                ? '...'
+                                : `Credit GH₵ ${(Number(verifyVal) || 0).toFixed(2)}`}
+                            </button>
+                            <button
+                              type="button"
+                              className="admin-action-btn danger"
+                              disabled={reviewingTopupId === req.id}
+                              onClick={() => handleReviewTopup(req.id, 'rejected', req.amount)}
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Customer Ratings & Review Comments Section on Dashboard */}
+      <div className="admin-card" ref={ratingsSectionRef}>
+        <div className="admin-card-header">
+          <div>
+            <h2 className="admin-card-title">
+              <i className="fa-solid fa-star" style={{ color: '#D97706' }} />
+              <span>All Customer Ratings &amp; Review Comments ({ratings.length})</span>
+            </h2>
+            <div style={{ fontSize: '0.78rem', color: '#64748B', marginTop: 2 }}>
+              Every star rating (1–5) and customer feedback comment submitted after completed rides
+            </div>
+          </div>
+          <Link href="/portal/riders" className="admin-action-btn">
+            View Rider Averages →
+          </Link>
+        </div>
+
+        <div className="admin-card-body" style={{ padding: 16 }}>
+          {ratings.length === 0 ? (
+            <div style={{ fontSize: '0.84rem', color: '#64748B', padding: '8px 4px' }}>
+              No customer ratings or review comments submitted yet. When passengers rate a completed trip, their star rating and comment will appear here.
+            </div>
+          ) : (
+            <>
+              {/* Desktop Table View */}
+              <div className="admin-desktop-table-view">
+                <div className="admin-table-wrap">
+                  <table className="admin-table">
+                    <thead>
+                      <tr>
+                        <th>Rating</th>
+                        <th>Customer Comment / Review</th>
+                        <th>Rider Rated</th>
+                        <th>Order Ref</th>
+                        <th>Customer Phone</th>
+                        <th>Date</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {ratings.slice(0, 15).map((rt) => (
+                        <tr key={rt.id}>
+                          <td>
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 4,
+                                fontWeight: 800,
+                                fontSize: '0.84rem',
+                                color: rt.rating >= 4 ? '#065F46' : rt.rating === 3 ? '#B45309' : '#991B1B',
+                                background: rt.rating >= 4 ? '#ECFDF5' : rt.rating === 3 ? '#FEF3C7' : '#FEF2F2',
+                                border: `1px solid ${rt.rating >= 4 ? '#A7F3D0' : rt.rating === 3 ? '#FDE68A' : '#FECACA'}`,
+                                padding: '3px 9px',
+                                borderRadius: 999
+                              }}
+                            >
+                              {'★'.repeat(rt.rating)}
+                              {'☆'.repeat(Math.max(0, 5 - rt.rating))} ({rt.rating}/5)
+                            </span>
+                          </td>
+                          <td style={{ maxWidth: 340 }}>
+                            {rt.reviewNote ? (
+                              <span style={{ fontWeight: 600, color: '#0F172A' }}>
+                                &ldquo;{rt.reviewNote}&rdquo;
+                              </span>
+                            ) : (
+                              <span style={{ color: '#94A3B8', fontStyle: 'italic' }}>No written comment</span>
+                            )}
+                          </td>
+                          <td>
+                            <div style={{ fontWeight: 700 }}>{rt.riderName}</div>
+                            {rt.riderPhone && (
+                              <div style={{ fontSize: '0.74rem', color: '#64748B' }}>{rt.riderPhone}</div>
+                            )}
+                          </td>
+                          <td style={{ fontFamily: 'monospace', fontWeight: 700, color: 'var(--color-primary)' }}>
+                            {rt.orderReference}
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className="admin-copy-pill"
+                              onClick={() => handleCopyPhone(rt.customerPhone)}
+                            >
+                              {rt.customerPhone}
+                              <i className={`fa-solid ${copiedPhone === rt.customerPhone ? 'fa-check' : 'fa-copy'}`} />
+                            </button>
+                          </td>
+                          <td style={{ color: '#64748B', fontSize: '0.8rem' }}>
+                            {new Date(rt.createdAt).toLocaleString([], {
+                              month: 'short',
+                              day: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit'
+                            })}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Mobile Cards View */}
+              <div className="admin-mobile-card-list">
+                {ratings.slice(0, 15).map((rt) => (
+                  <div key={rt.id} className="admin-mobile-card">
+                    <div className="admin-mcard-top">
+                      <span className="admin-mcard-title">{rt.riderName}</span>
+                      <span
+                        style={{
+                          fontWeight: 800,
+                          fontSize: '0.82rem',
+                          color: rt.rating >= 4 ? '#065F46' : rt.rating === 3 ? '#B45309' : '#991B1B',
+                          background: rt.rating >= 4 ? '#ECFDF5' : rt.rating === 3 ? '#FEF3C7' : '#FEF2F2',
+                          padding: '2px 8px',
+                          borderRadius: 999
+                        }}
+                      >
+                        {'★'.repeat(rt.rating)} ({rt.rating}/5)
+                      </span>
+                    </div>
+                    <div className="admin-mcard-body">
+                      <div style={{ fontWeight: 600, color: '#0F172A', marginBottom: 4 }}>
+                        {rt.reviewNote ? `“${rt.reviewNote}”` : 'No written comment'}
+                      </div>
+                      <div className="admin-mcard-row">
+                        <span className="admin-mcard-label">Order Ref:</span>
+                        <span className="admin-mcard-value" style={{ fontFamily: 'monospace', fontWeight: 700 }}>
+                          {rt.orderReference}
+                        </span>
+                      </div>
+                      <div className="admin-mcard-row">
+                        <span className="admin-mcard-label">Customer:</span>
+                        <button
+                          type="button"
+                          className="admin-copy-pill"
+                          onClick={() => handleCopyPhone(rt.customerPhone)}
+                        >
+                          {rt.customerPhone}
+                          <i className={`fa-solid ${copiedPhone === rt.customerPhone ? 'fa-check' : 'fa-copy'}`} />
+                        </button>
+                      </div>
+                      <div className="admin-mcard-row">
+                        <span className="admin-mcard-label">Date:</span>
+                        <span className="admin-mcard-value">
+                          {new Date(rt.createdAt).toLocaleString([], {
+                            month: 'short',
+                            day: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit'
+                          })}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       </div>
 

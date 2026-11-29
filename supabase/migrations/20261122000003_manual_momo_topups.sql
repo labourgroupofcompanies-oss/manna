@@ -152,13 +152,25 @@ BEGIN
       title,
       body,
       recipient_phone,
-      data
+      data,
+      status
     ) VALUES (
       'admin',
-      'MoMo Top-Up Request: GH₵ ' || ROUND(p_amount::numeric, 2)::text,
-      v_rider.full_name || ' sent TxID ' || v_clean_tx || ' (' || trim(coalesce(p_momo_network, 'MTN MoMo')) || ')',
+      '💰 Deposit Payment ID: GH₵ ' || ROUND(p_amount::numeric, 2)::text,
+      v_rider.full_name || ' (' || v_rider.phone_number || ') sent Payment ID ' || v_clean_tx || ' via ' || trim(coalesce(p_momo_network, 'MTN MoMo')),
       v_rider.phone_number,
-      jsonb_build_object('type', 'manual_topup_request', 'requestId', v_req_id, 'transactionId', v_clean_tx)
+      jsonb_build_object(
+        'type', 'manual_topup_request',
+        'requestId', v_req_id,
+        'riderId', v_rider.id,
+        'riderName', v_rider.full_name,
+        'riderPhone', v_rider.phone_number,
+        'amount', ROUND(p_amount::numeric, 2),
+        'momoNetwork', trim(coalesce(p_momo_network, 'MTN MoMo')),
+        'transactionId', v_clean_tx,
+        'click_action', '/portal/riders'
+      ),
+      'sent'
     );
   EXCEPTION WHEN OTHERS THEN
     NULL;
@@ -167,6 +179,7 @@ BEGIN
   RETURN jsonb_build_object(
     'success', true,
     'request_id', v_req_id,
+    'notification_recorded', true,
     'message', 'Top-up submitted! Manna Support will confirm your MoMo payment and credit your wallet shortly.'
   );
 END;

@@ -17,18 +17,21 @@ interface RiderDashboardProps {
 }
 
 export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout }) => {
-  // Rider state
-  const [isAvailable, setIsAvailable] = useState(rider.isAvailable);
+  // Rider state — automatically offline if wallet balance is below GH₵ 3.00 (e.g. 0.00)
+  const [isAvailable, setIsAvailable] = useState(
+    (rider.walletBalance ?? 0) >= 3 ? rider.isAvailable : false
+  );
   const [verificationStatus, setVerificationStatus] = useState<RiderVerificationStatus>(rider.verificationStatus);
   const [togglingAvailability, setTogglingAvailability] = useState(false);
 
   // Prepaid Wallet & Manual MoMo Top-up state
   const [walletBalance, setWalletBalance] = useState<number>(rider.walletBalance ?? 0);
-  const [freeRidesRemaining, setFreeRidesRemaining] = useState<number>(rider.freeRidesRemaining ?? 2);
+  const [freeRidesRemaining, setFreeRidesRemaining] = useState<number>(rider.freeRidesRemaining ?? 0);
   const [walletModalOpen, setWalletModalOpen] = useState(false);
   const [topupAmount, setTopupAmount] = useState<string>('15');
   const [topupNetwork, setTopupNetwork] = useState<string>('MTN MoMo');
   const [topupTxId, setTopupTxId] = useState<string>('');
+  const [detectedSmsAmount, setDetectedSmsAmount] = useState<number | null>(null);
   const [submittingTopup, setSubmittingTopup] = useState(false);
   const [copiedMomo, setCopiedMomo] = useState(false);
   const [paymentInfo, setPaymentInfo] = useState({
@@ -93,6 +96,26 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
     }
   };
 
+  const handleTxIdInputChange = (rawInput: string) => {
+    // Smart MoMo SMS parser: if rider pastes full MoMo SMS, extract actual GHS amount & Transaction ID
+    const amountMatch = rawInput.match(/(?:GHS|GH₵|GHC)\s*([0-9]+(?:\.[0-9]{1,2})?)/i);
+    const txMatch = rawInput.match(/(?:Transaction\s*ID|Trans\.?\s*ID|Tx\s*ID|Ref(?:erence)?)\s*[:#-]?\s*([A-Za-z0-9-]{5,35})/i);
+
+    if (amountMatch) {
+      const parsedAmt = Number(amountMatch[1]);
+      if (Number.isFinite(parsedAmt) && parsedAmt > 0) {
+        setDetectedSmsAmount(parsedAmt);
+        setTopupAmount(String(parsedAmt));
+      }
+    }
+
+    if (txMatch && txMatch[1]) {
+      setTopupTxId(txMatch[1].trim().toUpperCase());
+    } else {
+      setTopupTxId(rawInput);
+    }
+  };
+
   const handleSubmitManualTopup = async (e: React.FormEvent) => {
     e.preventDefault();
     const numericAmount = Number(topupAmount);
@@ -102,6 +125,16 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
     }
     if (topupTxId.trim().length < 5) {
       setActionFeedback({ type: 'error', message: 'Enter the MoMo Transaction ID from your SMS receipt.' });
+      return;
+    }
+
+    // Anti-cheat check: block if rider pasted an SMS for e.g. GHS 3.00 and changed the amount to GH₵ 60.00
+    if (detectedSmsAmount != null && Math.abs(numericAmount - detectedSmsAmount) > 0.01) {
+      setActionFeedback({
+        type: 'error',
+        message: `⚠️ Anti-Cheat Block: Your MoMo SMS receipt shows GH₵ ${detectedSmsAmount.toFixed(2)}, which does not match GH₵ ${numericAmount.toFixed(2)}.`
+      });
+      setTopupAmount(String(detectedSmsAmount));
       return;
     }
 
@@ -115,9 +148,12 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
       });
       if (res.success) {
         setTopupTxId('');
+        setDetectedSmsAmount(null);
         setActionFeedback({
           type: 'success',
-          message: res.message || 'Top-up submitted! Manna Support will confirm and credit your wallet shortly.'
+          message:
+            res.message ||
+            'Payment ID submitted! Manna Support will verify the exact SMS amount and credit your wallet shortly.'
         });
         const reqs = await riderService.getManualTopupRequests(5);
         setPendingTopups(reqs);
@@ -265,19 +301,38 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
     }
   }, [isAvailable, rider.id]);
 
-  // 1. Fetch Orders and Metrics
+  // 1. Fetch Orders, Metrics, and Fresh Wallet Balance (prevents balance from disappearing)
   const refreshDashboardData = useCallback(async () => {
     setLoadingOrders(true);
     try {
-      const [metricsData, activeData] = await Promise.all([
+      const [metricsData, activeData, freshRider] = await Promise.all([
         riderService.getTodayMetrics(),
-        riderService.getActiveOrders()
+        riderService.getActiveOrders(),
+        riderService.getCurrentRider()
       ]);
 
       setMetrics(metricsData);
       setActiveOrders(activeData);
+      let currentBal = walletBalance;
+      if (freshRider) {
+        if (typeof freshRider.walletBalance === 'number') {
+          currentBal = freshRider.walletBalance;
+          setWalletBalance(freshRider.walletBalance);
+        }
+        if (typeof freshRider.freeRidesRemaining === 'number') {
+          setFreeRidesRemaining(freshRider.freeRidesRemaining);
+        }
+      }
 
-      if (isAvailable) {
+      // Auto-Offline Rule: If rider's account balance is < GH₵ 3.00 (e.g. 0.00),
+      // immediately force them offline and do not fetch available rides
+      if (currentBal < 3) {
+        setIsAvailable(false);
+        setAvailableOrders([]);
+        if (freshRider?.isAvailable) {
+          riderService.toggleAvailability(false).catch(() => {});
+        }
+      } else if (isAvailable) {
         const availableData = await riderService.getAvailableOrders();
         setAvailableOrders(availableData);
       } else {
@@ -293,9 +348,9 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
     refreshDashboardData();
   }, [refreshDashboardData]);
 
-  // 2. Real-time Subscription for Available Orders
+  // 2. Real-time Subscription for Available Orders (Only active when online AND walletBalance >= 3.00)
   useEffect(() => {
-    if (!isAvailable || !supabase) return;
+    if (!isAvailable || walletBalance < 3 || !supabase) return;
 
     const ordersChannel = supabase
       .channel('rider-available-orders')
@@ -338,7 +393,7 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
     return () => {
       supabase.removeChannel(ordersChannel);
     };
-  }, [isAvailable]);
+  }, [isAvailable, walletBalance]);
 
   // 2b. Real-time Subscription for Rider Verification & Suspension Status
   useEffect(() => {
@@ -374,7 +429,20 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
             }
           }
           if (typeof updated.is_available === 'boolean') {
-            setIsAvailable(updated.is_available);
+            const nextBal =
+              updated.wallet_balance != null ? Number(updated.wallet_balance) || 0 : walletBalance;
+            setIsAvailable(nextBal >= 3 ? updated.is_available : false);
+          }
+          if (updated.wallet_balance != null) {
+            const nextBal = Number(updated.wallet_balance) || 0;
+            setWalletBalance(nextBal);
+            if (nextBal < 3) {
+              setIsAvailable(false);
+              setAvailableOrders([]);
+            }
+          }
+          if (updated.free_rides_remaining != null) {
+            setFreeRidesRemaining(Number(updated.free_rides_remaining) || 0);
           }
         }
       )
@@ -384,6 +452,35 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
       supabase.removeChannel(riderChannel);
     };
   }, [rider.id]);
+
+  // 2c. Real-time Subscription for Wallet Credit Notifications
+  useEffect(() => {
+    const unsubscribe = pushNotificationService.subscribe((notif) => {
+      if (notif.data?.type === 'wallet_credited') {
+        if (notif.data.balance != null) {
+          setWalletBalance(Number(notif.data.balance) || 0);
+        } else {
+          riderService.getCurrentRider().then((fresh) => {
+            if (fresh && typeof fresh.walletBalance === 'number') {
+              setWalletBalance(fresh.walletBalance);
+            }
+          });
+        }
+        riderService.getManualTopupRequests(5).then(setPendingTopups).catch(() => {});
+        setActionFeedback({
+          type: 'success',
+          message: `💰 ${notif.title} — ${notif.body}`
+        });
+      } else if (notif.data?.type === 'wallet_topup_rejected') {
+        riderService.getManualTopupRequests(5).then(setPendingTopups).catch(() => {});
+        setActionFeedback({
+          type: 'error',
+          message: `${notif.title} — ${notif.body}`
+        });
+      }
+    });
+    return unsubscribe;
+  }, []);
 
   // 3. Handle Availability Toggle
   const handleToggleAvailability = async () => {
@@ -395,10 +492,23 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
       });
       return;
     }
+
+    const targetState = !isAvailable;
+    // Block going online when wallet balance is 0.00 (< GH₵ 3.00)
+    if (targetState && walletBalance < 3) {
+      setIsAvailable(false);
+      setAvailableOrders([]);
+      setActionFeedback({
+        type: 'error',
+        message: `Your account balance is GH₵ ${walletBalance.toFixed(2)}. You must load at least GH₵ 3.00 into your wallet before going online to receive rides.`
+      });
+      handleOpenWallet();
+      return;
+    }
+
     setTogglingAvailability(true);
     setActionFeedback(null);
 
-    const targetState = !isAvailable;
     const result = await riderService.toggleAvailability(targetState);
 
     setTogglingAvailability(false);
@@ -417,6 +527,13 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
         });
       }
     } else {
+      setIsAvailable(false);
+      if (result.insufficientBalance) {
+        if (typeof result.walletBalance === 'number') {
+          setWalletBalance(result.walletBalance);
+        }
+        handleOpenWallet();
+      }
       setActionFeedback({
         type: 'error',
         message: result.error || 'Failed to update status. Please try again.'
@@ -441,14 +558,18 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
       const result = await riderService.acceptOrder(orderId);
 
       if (!result.success || !result.order) {
-        if (result.insufficientBalance) {
+        if (result.insufficientBalance || result.autoOffline) {
           if (typeof result.walletBalance === 'number') {
             setWalletBalance(result.walletBalance);
           }
           setFreeRidesRemaining(0);
+          setIsAvailable(false);
+          setAvailableOrders([]);
           setActionFeedback({
             type: 'error',
-            message: result.error || 'Top up at least GH₵ 3.00 via MoMo to accept this ride.'
+            message:
+              result.error ||
+              'Your wallet balance is GH₵ 0.00. You have been sent offline — please top up at least GH₵ 3.00 via MoMo to receive rides.'
           });
           handleOpenWallet();
           return;
@@ -461,11 +582,19 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
         return;
       }
 
+      let nextBalance = walletBalance;
       if (typeof result.walletBalance === 'number') {
+        nextBalance = result.walletBalance;
         setWalletBalance(result.walletBalance);
       }
       if (typeof result.freeRidesRemaining === 'number') {
         setFreeRidesRemaining(result.freeRidesRemaining);
+      }
+
+      const wasSentOffline = Boolean(result.autoOffline || nextBalance < 3);
+      if (wasSentOffline) {
+        setIsAvailable(false);
+        setAvailableOrders([]);
       }
 
       const acceptedOrder = result.order;
@@ -489,9 +618,17 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
         }
       ).catch(() => {});
 
+      const chargeNote =
+        typeof result.chargedAmount === 'number' && result.chargedAmount > 0
+          ? ` (-GH₵ ${result.chargedAmount.toFixed(2)} deducted • Wallet: GH₵ ${nextBalance.toFixed(2)})`
+          : ` (Wallet: GH₵ ${nextBalance.toFixed(2)})`;
+      const offlineNote = wasSentOffline
+        ? ' • Wallet is now below GH₵ 3.00: you have been automatically sent offline for new rides until you load your account'
+        : '';
+
       setActionFeedback({
         type: 'success',
-        message: `Order ${acceptedOrder.orderReference} accepted.`
+        message: `Order ${acceptedOrder.orderReference} accepted${chargeNote}${offlineNote}.`
       });
     } finally {
       setProcessingOrderId(null);
@@ -759,14 +896,10 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
             onClick={handleOpenWallet}
           >
             <span className="strip-tile-label">
-              {freeRidesRemaining > 0 ? 'Welcome Bonus' : 'Wallet'}
+              Wallet {freeRidesRemaining > 0 ? `• 🎁 ${freeRidesRemaining} Free` : ''}
             </span>
             <span className="strip-tile-value">
-              <span>
-                {freeRidesRemaining > 0
-                  ? `🎁 ${freeRidesRemaining} Free`
-                  : `GH₵ ${walletBalance.toFixed(2)}`}
-              </span>
+              <span>GH₵ {walletBalance.toFixed(2)}</span>
               <span className="strip-topup-tag">+ Top Up</span>
             </span>
           </button>
@@ -885,17 +1018,37 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
             </div>
           ) : !isAvailable ? (
             <div className="simple-empty-state">
-              <h3 className="simple-empty-title">You are Offline</h3>
-              <p className="simple-empty-desc">
-                Tap 'Go Online' to start receiving customer orders.
-              </p>
-              <button
-                type="button"
-                className="btn-empty-refresh"
-                onClick={handleToggleAvailability}
-              >
-                Go Online
-              </button>
+              {walletBalance < 3 ? (
+                <>
+                  <h3 className="simple-empty-title" style={{ color: '#D97706' }}>
+                    Account Balance is GH₵ {walletBalance.toFixed(2)} (Offline)
+                  </h3>
+                  <p className="simple-empty-desc">
+                    You have been automatically sent offline because your wallet balance is below GH₵ 3.00. Load your account via MoMo to go online and receive new rides.
+                  </p>
+                  <button
+                    type="button"
+                    className="btn-empty-refresh"
+                    onClick={handleOpenWallet}
+                  >
+                    + Load Account Now
+                  </button>
+                </>
+              ) : (
+                <>
+                  <h3 className="simple-empty-title">You are Offline</h3>
+                  <p className="simple-empty-desc">
+                    Tap 'Go Online' to start receiving customer orders.
+                  </p>
+                  <button
+                    type="button"
+                    className="btn-empty-refresh"
+                    onClick={handleToggleAvailability}
+                  >
+                    Go Online
+                  </button>
+                </>
+              )}
             </div>
           ) : loadingOrders && availableOrders.length === 0 ? (
             <div className="simple-empty-state">
@@ -1250,13 +1403,27 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
               <input
                 type="text"
                 value={topupTxId}
-                onChange={(e) => setTopupTxId(e.target.value)}
-                placeholder="MoMo Transaction ID (from SMS)"
+                onChange={(e) => handleTxIdInputChange(e.target.value)}
+                placeholder="Paste MoMo Transaction ID or full MoMo SMS receipt"
                 className="momo-txid-input"
-                maxLength={40}
+                maxLength={240}
                 required
                 aria-label="MoMo Transaction ID"
               />
+
+              <div
+                style={{
+                  fontSize: '0.73rem',
+                  color: '#92400E',
+                  background: '#FFFBEB',
+                  border: '1px solid #FDE68A',
+                  borderRadius: 8,
+                  padding: '7px 10px',
+                  lineHeight: 1.35
+                }}
+              >
+                🛡️ <strong>Anti-Fraud Verification:</strong> Only the exact amount received on our MoMo SMS receipt for your Transaction ID will be credited.
+              </div>
 
               <button
                 type="submit"
@@ -1269,20 +1436,34 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
               </button>
             </form>
 
-            {/* Pending Top-Up Requests */}
-            {pendingTopups.some((r) => r.status === 'pending') && (
+            {/* Payment ID Notification Records */}
+            {pendingTopups.length > 0 && (
               <div className="wallet-pending-box">
-                <span className="wallet-section-label">Pending Confirmation</span>
-                {pendingTopups
-                  .filter((r) => r.status === 'pending')
-                  .map((r) => (
-                    <div key={r.id} className="wallet-pending-row">
-                      <span>
-                        <strong>GH₵ {r.amount.toFixed(2)}</strong> &bull; {r.transactionId}
-                      </span>
-                      <span className="wallet-pending-pill">Verifying</span>
+                <span className="wallet-section-label">Payment ID Notification Records</span>
+                {pendingTopups.map((r) => (
+                  <div key={r.id} className="wallet-pending-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                    <div>
+                      <div>
+                        <strong>GH₵ {r.amount.toFixed(2)}</strong> &bull; <span style={{ fontFamily: 'monospace', fontWeight: 700 }}>{r.transactionId}</span>
+                      </div>
+                      <small style={{ color: '#64748B', fontSize: '0.72rem' }}>
+                        {r.momoNetwork} &bull; {new Date(r.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                      </small>
                     </div>
-                  ))}
+                    <span
+                      className="wallet-pending-pill"
+                      style={
+                        r.status === 'approved'
+                          ? { background: '#ECFDF5', color: '#065F46', borderColor: '#A7F3D0' }
+                          : r.status === 'rejected'
+                          ? { background: '#FEF2F2', color: '#991B1B', borderColor: '#FECACA' }
+                          : undefined
+                      }
+                    >
+                      {r.status === 'approved' ? 'Approved' : r.status === 'rejected' ? 'Rejected' : 'Pending Review'}
+                    </span>
+                  </div>
+                ))}
               </div>
             )}
 

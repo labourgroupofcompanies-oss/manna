@@ -21,6 +21,7 @@ class PushNotificationService {
   private isRealtimeSubscribed: boolean = false;
   private currentRegisteredToken: string | null = null;
   private unsubscribeForeground: (() => void) | null = null;
+  private recentTopupTxIds: Set<string> = new Set();
 
   constructor() {
     // Listen for FCM foreground messages
@@ -336,8 +337,18 @@ class PushNotificationService {
             body: recordBody,
             orderReference: recordOrderRef || undefined,
             data: recordData,
-            clickAction: recordData?.click_action || '/'
+            clickAction: recordData?.click_action || (recordData?.type === 'manual_topup_request' ? '/portal/riders' : '/')
           };
+
+          // Deduplicate rapid duplicate manual_topup_request notifications for the same transactionId
+          const txId = (recordData?.transactionId || '').trim().toUpperCase();
+          if (txId && recordRecipientType === 'admin') {
+            if (this.recentTopupTxIds.has(txId)) {
+              return;
+            }
+            this.recentTopupTxIds.add(txId);
+            setTimeout(() => this.recentTopupTxIds.delete(txId), 15000);
+          }
 
           // Play audio alert
           playNotificationChime(recordRecipientType === 'rider' ? 'order' : 'ride');
@@ -630,6 +641,67 @@ class PushNotificationService {
   }
 
   /**
+   * Trigger when a rider sends a MoMo Payment / Transaction ID for wallet deposit
+   * Creates a notification record for Admin Portal and a confirmation record for the Rider
+   */
+  public async notifyManualTopupSubmitted(params: {
+    requestId?: string;
+    riderId?: string;
+    riderUserId?: string;
+    riderName: string;
+    riderPhone: string;
+    amount: number;
+    momoNetwork: string;
+    transactionId: string;
+    skipAdminRecord?: boolean;
+  }): Promise<void> {
+    const cleanTx = params.transactionId.trim().toUpperCase();
+    const formattedAmount = Number(params.amount || 0).toFixed(2);
+
+    if (!params.skipAdminRecord) {
+      await this.dispatchNotification({
+        recipientType: 'admin',
+        title: `💰 Deposit Payment ID: GH₵ ${formattedAmount}`,
+        body: `${params.riderName} (${params.riderPhone}) sent Payment ID ${cleanTx} via ${params.momoNetwork}`,
+        recipientPhone: params.riderPhone,
+        clickAction: '/portal/riders',
+        skipEdgeFunction: true,
+        data: {
+          type: 'manual_topup_request',
+          requestId: params.requestId || '',
+          riderId: params.riderId || '',
+          riderName: params.riderName,
+          riderPhone: params.riderPhone,
+          amount: formattedAmount,
+          momoNetwork: params.momoNetwork,
+          transactionId: cleanTx,
+          click_action: '/portal/riders'
+        }
+      });
+    }
+
+    if (params.riderUserId) {
+      await this.dispatchNotification({
+        recipientType: 'rider',
+        recipientId: params.riderUserId,
+        title: `💰 Payment ID Recorded: GH₵ ${formattedAmount}`,
+        body: `Payment ID ${cleanTx} (${params.momoNetwork}) sent for deposit verification.`,
+        recipientPhone: params.riderPhone,
+        clickAction: '/rider',
+        skipEdgeFunction: true,
+        data: {
+          type: 'manual_topup_submitted_rider',
+          requestId: params.requestId || '',
+          amount: formattedAmount,
+          momoNetwork: params.momoNetwork,
+          transactionId: cleanTx,
+          click_action: '/rider'
+        }
+      });
+    }
+  }
+
+  /**
    * Trigger when admin updates rider status
    * Alerts:
    * 1. Rider: "🛡️ Rider Account Status: [Approved / Suspended]"
@@ -677,11 +749,12 @@ class PushNotificationService {
     if (!supabase) return [];
 
     try {
+      const maxItems = params.limit || 20;
       let query = supabase
         .from('push_notifications')
         .select('*')
         .order('created_at', { ascending: false })
-        .limit(params.limit || 20);
+        .limit(maxItems * 2);
 
       if (params.orderReference) {
         query = query.eq('order_reference', params.orderReference);
@@ -690,9 +763,9 @@ class PushNotificationService {
       }
 
       const { data, error } = await query;
-      if (error || !data) return [];
+      const rawList = !error && data ? data : [];
 
-      return data.map((d: Record<string, unknown>) => ({
+      const mapped: PushNotificationRecord[] = rawList.map((d: Record<string, unknown>) => ({
         id: d.id as string,
         recipientType: d.recipient_type as NotificationRecipientType,
         recipientId: d.recipient_id as string | null,
@@ -705,6 +778,80 @@ class PushNotificationService {
         errorMessage: d.error_message as string | null,
         createdAt: d.created_at as string
       }));
+
+      // Deduplicate payment ID notification records by transactionId and merge any missing manual_topup_requests for admin
+      const seenTxIds = new Set<string>();
+      const deduped: PushNotificationRecord[] = [];
+
+      for (const item of mapped) {
+        const txFromData =
+          item.data && typeof item.data.transactionId === 'string'
+            ? item.data.transactionId.trim().toUpperCase()
+            : '';
+        const txMatch = !txFromData ? item.body.match(/(?:TxID|Payment ID)\s+([A-Z0-9-]+)/i) : null;
+        const txId = txFromData || (txMatch ? txMatch[1].toUpperCase() : '');
+
+        if (txId) {
+          if (seenTxIds.has(txId)) continue;
+          seenTxIds.add(txId);
+        }
+        deduped.push(item);
+      }
+
+      if (params.recipientType === 'admin') {
+        try {
+          const { data: topupRows } = await supabase
+            .from('manual_topup_requests')
+            .select('id, rider_id, amount, momo_network, sender_phone, transaction_id, status, created_at, riders(full_name, phone_number)')
+            .order('created_at', { ascending: false })
+            .limit(maxItems);
+
+          if (Array.isArray(topupRows)) {
+            for (const row of topupRows as Array<Record<string, unknown>>) {
+              const txId = ((row.transaction_id as string) || '').trim().toUpperCase();
+              if (!txId || seenTxIds.has(txId)) continue;
+              seenTxIds.add(txId);
+
+              const riderObj = row.riders as { full_name?: string; phone_number?: string } | null;
+              const riderName = riderObj?.full_name || 'Rider';
+              const riderPhone = riderObj?.phone_number || (row.sender_phone as string) || '';
+              const amountStr = Number(row.amount || 0).toFixed(2);
+              const network = (row.momo_network as string) || 'MTN MoMo';
+
+              deduped.push({
+                id: `topup-notif-${row.id as string}`,
+                recipientType: 'admin',
+                recipientId: null,
+                recipientPhone: riderPhone,
+                orderReference: null,
+                title: `💰 Deposit Payment ID: GH₵ ${amountStr}`,
+                body: `${riderName} (${riderPhone}) sent Payment ID ${txId} (${network})`,
+                data: {
+                  type: 'manual_topup_request',
+                  requestId: row.id,
+                  riderId: row.rider_id,
+                  riderName,
+                  riderPhone,
+                  amount: amountStr,
+                  momoNetwork: network,
+                  transactionId: txId,
+                  status: row.status,
+                  click_action: '/portal/riders'
+                },
+                status: 'sent',
+                errorMessage: null,
+                createdAt: row.created_at as string
+              });
+            }
+          }
+        } catch {
+          // Ignore if manual_topup_requests table is not accessible
+        }
+      }
+
+      return deduped
+        .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+        .slice(0, maxItems);
     } catch {
       return [];
     }

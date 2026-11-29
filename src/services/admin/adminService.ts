@@ -13,7 +13,10 @@ import type {
   DisputeCategory,
   DisputeUpdate,
   AdminAuditLog,
-  SystemMetricsData
+  SystemMetricsData,
+  ManualTopupRequestRecord,
+  AdminForwardedMomoReceipt,
+  OrderRatingRecord
 } from '../../types';
 
 export interface TripFilterOptions {
@@ -319,6 +322,11 @@ export const adminService = {
       totalCustomers: 0,
       totalDisputes: 0,
       openDisputes: 0,
+      totalDepositRequests: 0,
+      pendingDepositRequests: 0,
+      approvedDepositRequests: 0,
+      depositRidersCount: 0,
+      pendingDepositRidersCount: 0,
       avgAcceptanceSeconds: null,
       avgCompletionSeconds: null
     };
@@ -326,8 +334,22 @@ export const adminService = {
     if (!isSupabaseConfigured || !supabase) return defaultStats;
 
     try {
+      // Query deposit requests in parallel so deposit rider counts are always fresh even if RPC is older
+      const [rpcRes, topupsRes] = await Promise.all([
+        supabase.rpc('get_admin_metrics'),
+        supabase.from('manual_topup_requests').select('id, rider_id, status')
+      ]);
+
+      const topupRows = Array.isArray(topupsRes.data) ? topupsRes.data : [];
+      const totalDepositRequests = topupRows.length;
+      const pendingDepositRows = topupRows.filter((t) => t.status === 'pending');
+      const pendingDepositRequests = pendingDepositRows.length;
+      const approvedDepositRequests = topupRows.filter((t) => t.status === 'approved').length;
+      const depositRidersCount = new Set(topupRows.map((t) => t.rider_id).filter(Boolean)).size;
+      const pendingDepositRidersCount = new Set(pendingDepositRows.map((t) => t.rider_id).filter(Boolean)).size;
+
       // 1. Try RPC function
-      const { data: rpcData, error: rpcErr } = await supabase.rpc('get_admin_metrics');
+      const { data: rpcData, error: rpcErr } = rpcRes;
       if (!rpcErr && rpcData?.success && rpcData.metrics) {
         const m = rpcData.metrics;
         return {
@@ -349,6 +371,11 @@ export const adminService = {
           totalCustomers: Number(m.totalCustomers) || 0,
           totalDisputes: Number(m.totalDisputes) || 0,
           openDisputes: Number(m.openDisputes) || 0,
+          totalDepositRequests: m.totalDepositRequests != null ? Number(m.totalDepositRequests) : totalDepositRequests,
+          pendingDepositRequests: m.pendingDepositRequests != null ? Number(m.pendingDepositRequests) : pendingDepositRequests,
+          approvedDepositRequests: m.approvedDepositRequests != null ? Number(m.approvedDepositRequests) : approvedDepositRequests,
+          depositRidersCount: m.depositRidersCount != null ? Number(m.depositRidersCount) : depositRidersCount,
+          pendingDepositRidersCount: m.pendingDepositRidersCount != null ? Number(m.pendingDepositRidersCount) : pendingDepositRidersCount,
           avgAcceptanceSeconds: m.avgAcceptanceSeconds ? Number(m.avgAcceptanceSeconds) : null,
           avgCompletionSeconds: m.avgCompletionSeconds ? Number(m.avgCompletionSeconds) : null
         };
@@ -363,12 +390,12 @@ export const adminService = {
       const [ordersRes, ridersRes, disputesRes] = await Promise.all([
         supabase.from('orders').select('id, status, customer_phone, created_at, accepted_at, completed_at'),
         supabase.from('riders').select('id, is_available, verification_status'),
-        supabase.from('disputes').select('id, status').maybeSingle()
+        supabase.from('disputes').select('id, status')
       ]);
 
       const orders = ordersRes.data || [];
       const riders = ridersRes.data || [];
-      const disputes = disputesRes.data ? [disputesRes.data] : [];
+      const disputes = Array.isArray(disputesRes.data) ? disputesRes.data : [];
 
       const uniqueCustomers = new Set(orders.map((o) => o.customer_phone)).size;
       const verifiedRiders = riders.filter((r) => r.verification_status === 'approved').length;
@@ -419,6 +446,11 @@ export const adminService = {
         totalCustomers: uniqueCustomers,
         totalDisputes: disputes.length,
         openDisputes: disputes.filter((d) => d.status === 'open' || d.status === 'investigating').length,
+        totalDepositRequests,
+        pendingDepositRequests,
+        approvedDepositRequests,
+        depositRidersCount,
+        pendingDepositRidersCount,
         avgAcceptanceSeconds: acceptanceCount > 0 ? Math.round(totalAcceptanceSec / acceptanceCount) : null,
         avgCompletionSeconds: completionCount > 0 ? Math.round(totalCompletionSec / completionCount) : null
       };
@@ -1632,22 +1664,46 @@ export const adminService = {
   },
 
   /**
+   * Fetch all manual MoMo top-up deposit requests (pending, approved, rejected) for notification records & metrics
+   */
+  async getAllManualTopups(limit = 50): Promise<ManualTopupRequestRecord[]> {
+    if (!isSupabaseConfigured || !supabase) return [];
+    try {
+      const { data, error } = await supabase
+        .from('manual_topup_requests')
+        .select('*, riders(full_name, phone_number)')
+        .order('created_at', { ascending: false })
+        .limit(limit);
+
+      if (error || !data) return [];
+
+      return data.map((row: Record<string, unknown>) => {
+        const riderObj = row.riders as { full_name?: string; phone_number?: string } | null;
+        return {
+          id: row.id as string,
+          riderId: row.rider_id as string,
+          riderName: riderObj?.full_name || 'Rider',
+          riderPhone: riderObj?.phone_number || (row.sender_phone as string) || '',
+          amount: Number(row.amount) || 0,
+          claimedAmount: row.claimed_amount != null ? Number(row.claimed_amount) : Number(row.amount) || 0,
+          momoNetwork: (row.momo_network as string) || 'MTN MoMo',
+          senderPhone: (row.sender_phone as string) || '',
+          transactionId: (row.transaction_id as string) || '',
+          status: (row.status as 'pending' | 'approved' | 'rejected') || 'pending',
+          reviewNotes: (row.review_notes as string) || null,
+          reviewedAt: (row.reviewed_at as string) || null,
+          createdAt: row.created_at as string
+        };
+      });
+    } catch {
+      return [];
+    }
+  },
+
+  /**
    * Fetch pending manual MoMo top-up requests for 1-click Admin confirmation
    */
-  async getPendingManualTopups(): Promise<
-    Array<{
-      id: string;
-      riderId: string;
-      riderName: string;
-      riderPhone: string;
-      amount: number;
-      momoNetwork: string;
-      senderPhone: string;
-      transactionId: string;
-      status: 'pending' | 'approved' | 'rejected';
-      createdAt: string;
-    }>
-  > {
+  async getPendingManualTopups(): Promise<ManualTopupRequestRecord[]> {
     if (!isSupabaseConfigured || !supabase) return [];
     try {
       const { data, error } = await supabase
@@ -1679,26 +1735,59 @@ export const adminService = {
   },
 
   /**
-   * Approve or reject a manual MoMo top-up (1-click wallet credit)
+   * Approve or reject a manual MoMo top-up (1-click wallet credit with verified actual SMS amount override)
    */
   async reviewManualTopup(
     requestId: string,
     decision: 'approved' | 'rejected',
-    notes?: string
-  ): Promise<{ success: boolean; error?: string }> {
+    notes?: string,
+    verifiedAmount?: number
+  ): Promise<{ success: boolean; creditedAmount?: number; newBalance?: number; error?: string }> {
     if (!isSupabaseConfigured || !supabase) {
       return { success: false, error: 'Backend is not configured.' };
     }
     try {
-      const { data, error } = await supabase.rpc('admin_review_manual_topup', {
+      const cleanVerified =
+        verifiedAmount != null && Number.isFinite(verifiedAmount) && verifiedAmount > 0
+          ? Math.round(verifiedAmount * 100) / 100
+          : null;
+
+      // If admin overrode the rider's claimed amount with the actual MoMo SMS amount,
+      // also update the row first so even an older 3-arg RPC credits the exact verified amount!
+      if (decision === 'approved' && cleanVerified != null) {
+        await supabase
+          .from('manual_topup_requests')
+          .update({ amount: cleanVerified })
+          .eq('id', requestId)
+          .eq('status', 'pending');
+      }
+
+      // 1. Try 4-argument RPC with p_verified_amount
+      let { data, error } = await supabase.rpc('admin_review_manual_topup', {
         p_request_id: requestId,
         p_decision: decision,
-        p_notes: notes || null
+        p_notes: notes || null,
+        p_verified_amount: cleanVerified
       });
+
+      // 2. Fallback to 3-argument RPC if database function hasn't been upgraded to 4 arguments yet
+      if (error && (error.message.includes('p_verified_amount') || error.message.includes('function'))) {
+        const fallbackRes = await supabase.rpc('admin_review_manual_topup', {
+          p_request_id: requestId,
+          p_decision: decision,
+          p_notes: notes || null
+        });
+        data = fallbackRes.data;
+        error = fallbackRes.error;
+      }
 
       if (error) return { success: false, error: error.message };
       if (!data?.success) return { success: false, error: data?.error || 'Review failed.' };
-      return { success: true };
+      return {
+        success: true,
+        creditedAmount: data.credited_amount != null ? Number(data.credited_amount) : cleanVerified ?? undefined,
+        newBalance: data.new_balance != null ? Number(data.new_balance) : undefined
+      };
     } catch (err: unknown) {
       return { success: false, error: (err as Error).message };
     }
@@ -1750,6 +1839,282 @@ export const adminService = {
       return { success: true };
     } catch (err: unknown) {
       return { success: false, error: (err as Error).message };
+    }
+  },
+
+  /**
+   * Parse one or multiple pasted MoMo SMS messages into structured { transactionId, smsAmount, senderInfo, rawSms } records
+   */
+  parseMomoSmsText(rawText: string): Array<{
+    transactionId: string;
+    smsAmount: number;
+    senderInfo: string;
+    rawSms: string;
+  }> {
+    if (!rawText || !rawText.trim()) return [];
+
+    // Split multiple pasted SMS messages by double newline or "Payment received" / "You have received" boundaries
+    const chunks = rawText
+      .split(/\n{2,}|(?=(?:Payment\s+received|You\s+have\s+received|Cash\s+In\s+received|Money\s+received))/i)
+      .map((c) => c.trim())
+      .filter(Boolean);
+
+    const parsedList: Array<{
+      transactionId: string;
+      smsAmount: number;
+      senderInfo: string;
+      rawSms: string;
+    }> = [];
+    const seenTx = new Set<string>();
+
+    for (const chunk of chunks) {
+      // 1. Extract Transaction ID
+      const txMatch =
+        chunk.match(
+          /(?:Transaction\s*ID|Trans\.?\s*ID|Financial\s*Transaction\s*Id|Tx\s*ID|Ref(?:erence)?)\s*[:#-]?\s*([A-Za-z0-9-]{5,35})/i
+        ) || chunk.match(/\b([0-9]{8,20})\b/);
+
+      const txId = txMatch && txMatch[1] ? txMatch[1].replace(/[^A-Za-z0-9]/g, '').toUpperCase() : '';
+      if (!txId || txId.length < 5 || seenTx.has(txId)) continue;
+
+      // 2. Extract exact payment received amount (avoiding "Current Balance: GHS ..." or "Fee: GHS ...")
+      const specificAmtMatch =
+        chunk.match(/(?:received|for|sent|amount:?)\s*(?:of\s*)?(?:GHS|GH₵|GHC)\s*([0-9]+(?:\.[0-9]{1,2})?)/i) ||
+        chunk.match(/(?:GHS|GH₵|GHC)\s*([0-9]+(?:\.[0-9]{1,2})?)/i);
+
+      let smsAmount = specificAmtMatch && specificAmtMatch[1] ? Number(specificAmtMatch[1]) : 0;
+
+      // Also support simple shorthand like "48291038472 15" or "48291038472, 15.00"
+      if (!smsAmount) {
+        const stripped = chunk.replace(txMatch ? txMatch[0] : '', ' ');
+        const simpleNumMatch = stripped.match(/(?:GHS|GH₵|GHC)?\s*([0-9]+(?:\.[0-9]{1,2})?)/i);
+        if (simpleNumMatch && simpleNumMatch[1]) {
+          smsAmount = Number(simpleNumMatch[1]);
+        }
+      }
+
+      if (!Number.isFinite(smsAmount) || smsAmount <= 0) continue;
+
+      // 3. Extract sender name / phone if available
+      const senderMatch = chunk.match(
+        /from\s+([A-Za-z0-9\s.\-()+]{3,45}?)(?:\s+Current\s+Balance|\s+on\s+|\.\s+Transaction|\.\s+Financial|$)/i
+      );
+      const senderInfo = senderMatch && senderMatch[1] ? senderMatch[1].trim() : 'MoMo SMS Receipt';
+
+      seenTx.add(txId);
+      parsedList.push({
+        transactionId: txId,
+        smsAmount: Math.round(smsAmount * 100) / 100,
+        senderInfo,
+        rawSms: chunk
+      });
+    }
+
+    return parsedList;
+  },
+
+  /**
+   * Forward / Save one or multiple Admin MoMo SMS receipts into the system for automatic Transaction ID & Amount comparison
+   */
+  async forwardMomoSmsToSystem(rawText: string): Promise<{
+    success: boolean;
+    savedCount: number;
+    parsedReceipts: AdminForwardedMomoReceipt[];
+    error?: string;
+  }> {
+    const parsed = this.parseMomoSmsText(rawText);
+    if (parsed.length === 0) {
+      return {
+        success: false,
+        savedCount: 0,
+        parsedReceipts: [],
+        error:
+          'Could not detect a Transaction ID and GHS amount. Paste the full MoMo SMS (e.g. "Payment received for GHS 15.00... Transaction ID: 48291038472") or enter "TXID AMOUNT".'
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const results: AdminForwardedMomoReceipt[] = [];
+
+    // 1. Persist in localStorage immediately so comparison works even offline or before SQL migration
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const existingRaw = window.localStorage.getItem('manna_admin_forwarded_momo_sms');
+        const existing: AdminForwardedMomoReceipt[] = existingRaw ? JSON.parse(existingRaw) : [];
+        const map = new Map<string, AdminForwardedMomoReceipt>();
+        for (const item of existing) {
+          map.set(item.transactionId, item);
+        }
+        for (const p of parsed) {
+          const rec: AdminForwardedMomoReceipt = {
+            id: `local-sms-${p.transactionId}`,
+            transactionId: p.transactionId,
+            smsAmount: p.smsAmount,
+            senderInfo: p.senderInfo,
+            rawSms: p.rawSms,
+            createdAt: nowIso
+          };
+          map.set(p.transactionId, rec);
+          results.push(rec);
+        }
+        window.localStorage.setItem(
+          'manna_admin_forwarded_momo_sms',
+          JSON.stringify(Array.from(map.values()).slice(0, 200))
+        );
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    // 2. Save to Supabase public.admin_momo_sms_receipts via RPC or direct upsert
+    if (isSupabaseConfigured && supabase) {
+      for (const p of parsed) {
+        try {
+          const { error: rpcErr } = await supabase.rpc('ingest_forwarded_momo_sms', {
+            p_raw_sms: p.rawSms,
+            p_transaction_id: p.transactionId,
+            p_sms_amount: p.smsAmount,
+            p_sender_info: p.senderInfo
+          });
+
+          if (rpcErr) {
+            await supabase.from('admin_momo_sms_receipts').upsert(
+              {
+                transaction_id: p.transactionId,
+                sms_amount: p.smsAmount,
+                sender_info: p.senderInfo,
+                raw_sms: p.rawSms
+              },
+              { onConflict: 'transaction_id' }
+            );
+          }
+        } catch {
+          // Fallback to localStorage copy already saved above
+        }
+      }
+    }
+
+    return {
+      success: true,
+      savedCount: parsed.length,
+      parsedReceipts: results
+    };
+  },
+
+  /**
+   * Fetch all forwarded Admin MoMo SMS receipts for Transaction ID & Amount comparison
+   */
+  async getForwardedMomoReceipts(): Promise<AdminForwardedMomoReceipt[]> {
+    const map = new Map<string, AdminForwardedMomoReceipt>();
+
+    // 1. Load localStorage cache
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const raw = window.localStorage.getItem('manna_admin_forwarded_momo_sms');
+        if (raw) {
+          const list = JSON.parse(raw) as AdminForwardedMomoReceipt[];
+          if (Array.isArray(list)) {
+            for (const item of list) {
+              if (item.transactionId) {
+                map.set(item.transactionId.toUpperCase(), item);
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    // 2. Load from Supabase public.admin_momo_sms_receipts
+    if (isSupabaseConfigured && supabase) {
+      try {
+        const { data, error } = await supabase
+          .from('admin_momo_sms_receipts')
+          .select('*')
+          .order('created_at', { ascending: false })
+          .limit(100);
+
+        if (!error && Array.isArray(data)) {
+          for (const row of data as Array<Record<string, unknown>>) {
+            const txId = ((row.transaction_id as string) || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+            if (!txId) continue;
+            map.set(txId, {
+              id: row.id as string,
+              transactionId: txId,
+              smsAmount: Number(row.sms_amount) || 0,
+              senderInfo: (row.sender_info as string) || null,
+              rawSms: (row.raw_sms as string) || '',
+              createdAt: row.created_at as string
+            });
+          }
+        }
+      } catch {
+        // table may not be migrated yet
+      }
+    }
+
+    return Array.from(map.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  },
+
+  /**
+   * Fetch all customer ride ratings and review comments (1–5 stars + review_note)
+   */
+  async getAllOrderRatings(riderId?: string): Promise<OrderRatingRecord[]> {
+    if (!isSupabaseConfigured || !supabase) return [];
+    try {
+      // 1. Try RPC function if no specific rider filter
+      if (!riderId) {
+        const { data: rpcData, error: rpcErr } = await supabase.rpc('admin_get_all_ratings');
+        if (!rpcErr && Array.isArray(rpcData)) {
+          return rpcData.map((row: Record<string, unknown>) => ({
+            id: row.id as string,
+            orderId: row.order_id as string,
+            orderReference: (row.order_reference as string) || '',
+            riderId: (row.rider_id as string) || null,
+            riderName: (row.rider_name as string) || 'Rider',
+            riderPhone: (row.rider_phone as string) || '',
+            customerPhone: (row.customer_phone as string) || '',
+            rating: Number(row.rating) || 5,
+            reviewNote: (row.review_note as string) || null,
+            createdAt: row.created_at as string
+          }));
+        }
+      }
+
+      // 2. Direct query fallback on order_ratings joined with riders
+      let query = supabase
+        .from('order_ratings')
+        .select('*, riders(full_name, phone_number)')
+        .order('created_at', { ascending: false })
+        .limit(150);
+
+      if (riderId) {
+        query = query.eq('rider_id', riderId);
+      }
+
+      const { data, error } = await query;
+      if (error || !data) return [];
+
+      return data.map((row: Record<string, unknown>) => {
+        const riderObj = row.riders as { full_name?: string; phone_number?: string } | null;
+        return {
+          id: row.id as string,
+          orderId: row.order_id as string,
+          orderReference: (row.order_reference as string) || '',
+          riderId: (row.rider_id as string) || null,
+          riderName: riderObj?.full_name || 'Rider',
+          riderPhone: riderObj?.phone_number || '',
+          customerPhone: (row.customer_phone as string) || '',
+          rating: Number(row.rating) || 5,
+          reviewNote: (row.review_note as string) || null,
+          createdAt: row.created_at as string
+        };
+      });
+    } catch {
+      return [];
     }
   }
 };
