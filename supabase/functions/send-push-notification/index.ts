@@ -757,7 +757,7 @@ serve(async (req: Request) => {
                     body,
                     icon: resolvedIcon,
                     badge: '/icons/notification-badge.png',
-                    tag: order_reference || 'manna-notification',
+                    tag: order_reference || 'meyourm-notification',
                     requireInteraction: true,
                     vibrate: [200, 100, 200]
                   },

@@ -138,7 +138,7 @@ export const CustomerPage: React.FC = () => {
         />
       ) : (
         <div className="customer-track-sheet-wrapper">
-          <MannaHeroBanner ariaLabel="Manna Hero Banner" />
+          <MannaHeroBanner ariaLabel="Meyourm Hero Banner" />
           <div className="customer-track-content">
             {activeOrder ? (
               <>

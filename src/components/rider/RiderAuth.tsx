@@ -10,7 +10,17 @@ interface RiderAuthProps {
 }
 
 export const RiderAuth: React.FC<RiderAuthProps> = ({ onAuthSuccess }) => {
-  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [authMode, setAuthMode] = useState<'login' | 'register' | 'forgot' | 'set-password'>('login');
+
+  // Forgot password state
+  const [forgotPhone, setForgotPhone] = useState('');
+  const [forgotSubmitted, setForgotSubmitted] = useState(false);
+
+  // Forced new-password state (after signing in with an admin-issued temporary password)
+  const [pendingRider, setPendingRider] = useState<RiderProfile | null>(null);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
 
   // Login form state
   const [loginPhone, setLoginPhone] = useState('');
@@ -44,13 +54,8 @@ export const RiderAuth: React.FC<RiderAuthProps> = ({ onAuthSuccess }) => {
     e.preventDefault();
     setErrorMessage(null);
 
-    if (!loginValidation.isValid) {
-      setErrorMessage(loginValidation.error || 'Please enter a valid Ghanaian phone number.');
-      return;
-    }
-
-    if (!loginPassword) {
-      setErrorMessage('Please enter your password.');
+    if (!loginValidation.isValid || !loginPassword) {
+      setErrorMessage('Wrong login details');
       return;
     }
 
@@ -64,15 +69,94 @@ export const RiderAuth: React.FC<RiderAuthProps> = ({ onAuthSuccess }) => {
       const result = await riderService.loginRider(payload);
 
       if (!result.success || !result.rider) {
-        setErrorMessage(result.error || 'Invalid phone number or password.');
+        setErrorMessage('Wrong login details');
+        return;
+      }
+
+      if (result.mustChangePassword) {
+        setPendingRider(result.rider);
+        setLoginPassword('');
+        setAuthMode('set-password');
         return;
       }
 
       pushNotificationService.registerRiderNotifications(result.rider.id).catch(() => {});
       onAuthSuccess(result.rider);
+    } catch {
+      setErrorMessage('Wrong login details');
     } finally {
       setLoading(false);
     }
+  };
+
+  // 1b. Handle "Forgot password?" request
+  const handleForgotSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage(null);
+
+    if (!validateGhanaPhone(forgotPhone).isValid) {
+      setErrorMessage('Enter the phone number you registered with.');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await riderService.requestPasswordReset(forgotPhone);
+      setForgotSubmitted(true);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // 1c. Handle forced new password after temporary-password sign in
+  const handleSetNewPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage(null);
+
+    if (newPassword.length < 6) {
+      setErrorMessage('Password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setErrorMessage('Passwords do not match.');
+      return;
+    }
+    if (!pendingRider) {
+      setAuthMode('login');
+      return;
+    }
+
+    setLoading(true);
+    try {
+      const res = await riderService.setNewPassword(newPassword);
+      if (!res.success) {
+        setErrorMessage(res.error || 'Could not update password. Please try again.');
+        return;
+      }
+      const rider = pendingRider;
+      setPendingRider(null);
+      setNewPassword('');
+      setConfirmNewPassword('');
+      pushNotificationService.registerRiderNotifications(rider.id).catch(() => {});
+      onAuthSuccess(rider);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCancelSetPassword = async () => {
+    await riderService.logoutRider().catch(() => {});
+    setPendingRider(null);
+    setNewPassword('');
+    setConfirmNewPassword('');
+    setErrorMessage(null);
+    setAuthMode('login');
+  };
+
+  const goToLogin = () => {
+    setAuthMode('login');
+    setErrorMessage(null);
+    setForgotSubmitted(false);
   };
 
   // 2. Handle Registration
@@ -171,6 +255,154 @@ export const RiderAuth: React.FC<RiderAuthProps> = ({ onAuthSuccess }) => {
     );
   }
 
+  if (authMode === 'forgot') {
+    return (
+      <div className="rider-auth-box">
+        <div className="auth-header">
+          <h2 className="auth-title">Forgot Password</h2>
+          <p className="auth-subtitle">
+            {forgotSubmitted
+              ? 'Request received.'
+              : 'Enter the phone number you registered with.'}
+          </p>
+        </div>
+
+        {forgotSubmitted ? (
+          <div className="auth-form-fields">
+            <div className="auth-info-box" role="status">
+              If this number is registered, our support team will call you on it shortly to confirm it's you
+              and give you a temporary password. You'll choose a new password when you sign in.
+            </div>
+            <button type="button" className="btn-auth-primary" onClick={goToLogin}>
+              Back to Sign In
+            </button>
+          </div>
+        ) : (
+          <form onSubmit={handleForgotSubmit} className="auth-form-fields" noValidate>
+            {errorMessage && (
+              <div className="auth-error-box" role="alert">
+                {errorMessage}
+              </div>
+            )}
+
+            <div className="auth-field">
+              <label htmlFor="forgot-phone-input" className="field-label">
+                <span>Registered Phone Number</span>
+              </label>
+              <div className="phone-input-row">
+                <span className="country-code-pill">+233</span>
+                <input
+                  id="forgot-phone-input"
+                  type="tel"
+                  inputMode="tel"
+                  autoComplete="tel"
+                  placeholder="024 123 4567"
+                  value={forgotPhone}
+                  onChange={(e) => {
+                    setForgotPhone(e.target.value);
+                    if (errorMessage) setErrorMessage(null);
+                  }}
+                  className="input-simple"
+                  required
+                />
+              </div>
+            </div>
+
+            <button type="submit" disabled={loading} className="btn-auth-primary">
+              {loading ? 'Sending...' : 'Request Password Reset'}
+            </button>
+
+            <p className="auth-switch-text">
+              Remembered it?{' '}
+              <button type="button" className="auth-switch-link" onClick={goToLogin}>
+                Back to Sign In
+              </button>
+            </p>
+          </form>
+        )}
+      </div>
+    );
+  }
+
+  if (authMode === 'set-password') {
+    return (
+      <div className="rider-auth-box">
+        <div className="auth-header">
+          <h2 className="auth-title">Set a New Password</h2>
+          <p className="auth-subtitle">
+            You signed in with a temporary password. Choose your own password to continue.
+          </p>
+        </div>
+
+        <form onSubmit={handleSetNewPassword} className="auth-form-fields" noValidate>
+          {errorMessage && (
+            <div className="auth-error-box" role="alert">
+              {errorMessage}
+            </div>
+          )}
+
+          <div className="auth-field">
+            <label htmlFor="new-pwd-input" className="field-label">
+              New Password (min 6 characters)
+            </label>
+            <div className="password-input-row">
+              <input
+                id="new-pwd-input"
+                type={showNewPassword ? 'text' : 'password'}
+                autoComplete="new-password"
+                placeholder="Create a new password"
+                value={newPassword}
+                onChange={(e) => {
+                  setNewPassword(e.target.value);
+                  if (errorMessage) setErrorMessage(null);
+                }}
+                className="input-simple"
+                required
+              />
+              <button
+                type="button"
+                className="eye-btn"
+                onClick={() => setShowNewPassword(!showNewPassword)}
+                aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+              >
+                {showNewPassword ? 'Hide' : 'Show'}
+              </button>
+            </div>
+          </div>
+
+          <div className="auth-field">
+            <label htmlFor="confirm-pwd-input" className="field-label">
+              Confirm New Password
+            </label>
+            <input
+              id="confirm-pwd-input"
+              type={showNewPassword ? 'text' : 'password'}
+              autoComplete="new-password"
+              placeholder="Type it again"
+              value={confirmNewPassword}
+              onChange={(e) => {
+                setConfirmNewPassword(e.target.value);
+                if (errorMessage) setErrorMessage(null);
+              }}
+              className="input-simple"
+              required
+            />
+          </div>
+
+          <button type="submit" disabled={loading} className="btn-auth-primary">
+            {loading ? 'Saving...' : 'Save Password & Continue'}
+          </button>
+
+          <p className="auth-switch-text">
+            <button type="button" className="auth-switch-link" onClick={handleCancelSetPassword}>
+              Cancel and sign out
+            </button>
+          </p>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div className="rider-auth-box">
       {/* Simple Header */}
@@ -237,7 +469,10 @@ export const RiderAuth: React.FC<RiderAuthProps> = ({ onAuthSuccess }) => {
                 autoComplete="tel"
                 placeholder="024 123 4567"
                 value={loginPhone}
-                onChange={(e) => setLoginPhone(e.target.value)}
+                onChange={(e) => {
+                  setLoginPhone(e.target.value);
+                  if (errorMessage) setErrorMessage(null);
+                }}
                 className="input-simple"
                 required
               />
@@ -255,7 +490,10 @@ export const RiderAuth: React.FC<RiderAuthProps> = ({ onAuthSuccess }) => {
                 autoComplete="current-password"
                 placeholder="Enter password"
                 value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
+                onChange={(e) => {
+                  setLoginPassword(e.target.value);
+                  if (errorMessage) setErrorMessage(null);
+                }}
                 className="input-simple"
                 required
               />
@@ -278,6 +516,18 @@ export const RiderAuth: React.FC<RiderAuthProps> = ({ onAuthSuccess }) => {
                 )}
               </button>
             </div>
+            <button
+              type="button"
+              className="auth-forgot-link"
+              onClick={() => {
+                setAuthMode('forgot');
+                setErrorMessage(null);
+                setForgotSubmitted(false);
+                setForgotPhone(loginPhone);
+              }}
+            >
+              Forgot password?
+            </button>
           </div>
 
           <button
@@ -339,7 +589,10 @@ export const RiderAuth: React.FC<RiderAuthProps> = ({ onAuthSuccess }) => {
                 autoComplete="tel"
                 placeholder="024 123 4567"
                 value={regPhone}
-                onChange={(e) => setRegPhone(e.target.value)}
+                onChange={(e) => {
+                  setRegPhone(e.target.value);
+                  if (errorMessage) setErrorMessage(null);
+                }}
                 className="input-simple"
                 required
               />

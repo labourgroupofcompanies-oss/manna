@@ -8,10 +8,10 @@ import { registerSW } from 'virtual:pwa-register';
 registerSW({
   immediate: true,
   onNeedRefresh() {
-    console.info('A new version of Okada Book is available.');
+    console.info('A new version of Meyourm is available.');
   },
   onOfflineReady() {
-    console.info('Okada Book is ready to work offline.');
+    console.info('Meyourm is ready to work offline.');
   }
 });
 

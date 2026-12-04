@@ -10,11 +10,11 @@
   overflow-x: hidden;
 }
 
-/* 1. Top Hero Section with Manna Logo & Rider */
+/* 1. Top Hero Section with Meyourm Logo & Rider */
 .okada-hero-banner {
   width: 100%;
   aspect-ratio: 1376 / 640;
-  background: url('/hero-banner-manna.jpg') no-repeat center center;
+  background: url('/hero-banner-meyourm.jpg') no-repeat center center;
   background-size: cover;
   position: relative;
   flex-shrink: 0;
@@ -182,11 +182,45 @@
   gap: 6px;
 }
 
+.compact-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .compact-label {
   font-size: 0.8rem;
   font-weight: 700;
   color: #334155;
   padding-left: 2px;
+}
+
+.compact-optional-badge {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #64748B;
+  background: #F1F5F9;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+
+.station-auto-match-hint {
+  font-size: 0.76rem;
+  color: #059669;
+  padding-left: 4px;
+}
+
+.voice-validation-hint {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #FEF2F2;
+  border: 1px solid #FECACA;
+  color: #B91C1C;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: center;
 }
 
 .station-select-wrap {
@@ -775,6 +809,11 @@
 
 .btn-order-ride:active:not(:disabled) {
   transform: scale(0.98);
+}
+
+.btn-order-ride.is-incomplete {
+  opacity: 0.82;
+  box-shadow: 0 3px 10px rgba(6, 58, 155, 0.18);
 }
 
 .btn-order-ride:disabled {

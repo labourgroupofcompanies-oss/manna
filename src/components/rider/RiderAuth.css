@@ -72,6 +72,32 @@
   line-height: 1.4;
 }
 
+.auth-info-box {
+  padding: 12px 14px;
+  border-radius: 8px;
+  background-color: #EFF6FF;
+  border: 1px solid #BFDBFE;
+  color: #1E3A8A;
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
+.auth-forgot-link {
+  align-self: flex-end;
+  margin-top: 6px;
+  background: none;
+  border: none;
+  padding: 0;
+  color: #063A9B;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.auth-forgot-link:hover {
+  text-decoration: underline;
+}
+
 /* Form Layout */
 .auth-form-fields {
   display: flex;

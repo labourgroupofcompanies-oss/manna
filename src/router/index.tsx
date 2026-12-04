@@ -2,11 +2,13 @@ import React, { createContext, useContext, useState, useEffect, useCallback } fr
 
 interface RouterContextType {
   currentPath: string;
+  currentSearch: string;
   navigate: (to: string, options?: { replace?: boolean }) => void;
 }
 
 const RouterContext = createContext<RouterContextType>({
   currentPath: typeof window !== 'undefined' ? window.location.pathname : '/',
+  currentSearch: typeof window !== 'undefined' ? window.location.search : '',
   navigate: () => {}
 });
 
@@ -17,15 +19,29 @@ function normalizePath(path: string): string {
   return clean === '' ? '/' : clean;
 }
 
+function splitUrlTarget(to: string): { pathname: string; fullTarget: string } {
+  if (!to) return { pathname: '/', fullTarget: '/' };
+  const match = to.match(/^([^?#]*)(.*)$/);
+  const rawPathname = match ? match[1] : to;
+  const suffix = match ? match[2] : '';
+  const pathname = normalizePath(rawPathname);
+  return { pathname, fullTarget: `${pathname}${suffix}` };
+}
+
 export const RouterProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [currentPath, setCurrentPath] = useState<string>(() => {
     if (typeof window === 'undefined') return '/';
     return normalizePath(window.location.pathname);
   });
+  const [currentSearch, setCurrentSearch] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    return window.location.search;
+  });
 
   useEffect(() => {
     const handlePopState = () => {
       setCurrentPath(normalizePath(window.location.pathname));
+      setCurrentSearch(window.location.search);
     };
 
     window.addEventListener('popstate', handlePopState);
@@ -33,18 +49,19 @@ export const RouterProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const navigate = useCallback((to: string, options?: { replace?: boolean }) => {
-    const target = normalizePath(to);
+    const { pathname, fullTarget } = splitUrlTarget(to);
     if (options?.replace) {
-      window.history.replaceState(null, '', target);
+      window.history.replaceState(null, '', fullTarget);
     } else {
-      window.history.pushState(null, '', target);
+      window.history.pushState(null, '', fullTarget);
     }
-    setCurrentPath(target);
+    setCurrentPath(pathname);
+    setCurrentSearch(typeof window !== 'undefined' ? window.location.search : '');
     window.scrollTo(0, 0);
   }, []);
 
   return (
-    <RouterContext.Provider value={{ currentPath, navigate }}>
+    <RouterContext.Provider value={{ currentPath, currentSearch, navigate }}>
       {children}
     </RouterContext.Provider>
   );

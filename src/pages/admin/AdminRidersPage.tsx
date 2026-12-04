@@ -10,8 +10,44 @@ import type {
 } from '../../types';
 import './AdminPages.css';
 
+const TEMP_PASSWORD_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+
+function generateTemporaryPassword(length = 8): string {
+  const bytes = new Uint8Array(length);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => TEMP_PASSWORD_CHARS[b % TEMP_PASSWORD_CHARS.length]).join('');
+}
+
+function toWhatsAppNumber(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  return digits.startsWith('0') ? `233${digits.slice(1)}` : digits;
+}
+
+interface PasswordResetTarget {
+  riderId: string;
+  name: string;
+  phone: string;
+}
+
 export const AdminRidersPage: React.FC = () => {
   const [riders, setRiders] = useState<RiderWithStats[]>([]);
+
+  // Admin-assisted password reset
+  const [resetRequests, setResetRequests] = useState<
+    Array<{ id: string; riderId: string; riderName: string; riderPhone: string; createdAt: string }>
+  >([]);
+  const [resetTarget, setResetTarget] = useState<PasswordResetTarget | null>(null);
+  const [tempPassword, setTempPassword] = useState('');
+  const [identityConfirmed, setIdentityConfirmed] = useState(false);
+  const [resettingPassword, setResettingPassword] = useState(false);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [resetCompletedPassword, setResetCompletedPassword] = useState<string | null>(null);
+  const [copiedTempPassword, setCopiedTempPassword] = useState(false);
+  const [dismissingRequestId, setDismissingRequestId] = useState<string | null>(null);
   const [filteredRiders, setFilteredRiders] = useState<RiderWithStats[]>([]);
   const [availabilityFilter, setAvailabilityFilter] = useState<'all' | 'online' | 'offline'>('all');
   const [verificationFilter, setVerificationFilter] = useState<'all' | RiderVerificationStatus>('all');
@@ -101,6 +137,7 @@ export const AdminRidersPage: React.FC = () => {
       setMomoName(paySettings.momoName);
       setMomoNetwork(paySettings.momoNetwork);
       setForwardedReceipts(smsReceipts);
+      adminService.getPasswordResetRequests().then(setResetRequests).catch(() => {});
 
       // Automatically pre-fill Actual SMS Amount box whenever a forwarded MoMo SMS matches a rider's TxID!
       const receiptMap = new Map<string, number>();
@@ -201,6 +238,62 @@ export const AdminRidersPage: React.FC = () => {
       }
     } finally {
       setSavingMomo(false);
+    }
+  };
+
+  const handleOpenPasswordReset = (target: PasswordResetTarget) => {
+    setResetTarget(target);
+    setTempPassword(generateTemporaryPassword());
+    setIdentityConfirmed(false);
+    setResetError(null);
+    setResetCompletedPassword(null);
+    setCopiedTempPassword(false);
+  };
+
+  const handleClosePasswordReset = () => {
+    setResetTarget(null);
+    setTempPassword('');
+    setIdentityConfirmed(false);
+    setResetError(null);
+    setResetCompletedPassword(null);
+  };
+
+  const handleConfirmPasswordReset = async () => {
+    if (!resetTarget || resettingPassword) return;
+    if (!identityConfirmed) {
+      setResetError('Call the rider on their registered number and confirm it is them first.');
+      return;
+    }
+    const pwd = tempPassword.trim();
+    if (pwd.length < 6) {
+      setResetError('Temporary password must be at least 6 characters.');
+      return;
+    }
+    setResettingPassword(true);
+    setResetError(null);
+    try {
+      const res = await adminService.resetRiderPassword(resetTarget.riderId, pwd);
+      if (!res.success) {
+        setResetError(res.error || 'Could not reset password.');
+        return;
+      }
+      setResetCompletedPassword(pwd);
+      setResetRequests((prev) => prev.filter((r) => r.riderId !== resetTarget.riderId));
+    } finally {
+      setResettingPassword(false);
+    }
+  };
+
+  const handleDismissResetRequest = async (requestId: string) => {
+    if (dismissingRequestId) return;
+    setDismissingRequestId(requestId);
+    try {
+      const res = await adminService.dismissPasswordResetRequest(requestId);
+      if (res.success) {
+        setResetRequests((prev) => prev.filter((r) => r.id !== requestId));
+      }
+    } finally {
+      setDismissingRequestId(null);
     }
   };
 
@@ -357,7 +450,7 @@ export const AdminRidersPage: React.FC = () => {
       <div className="admin-empty-state">
         <div className="admin-spinner" style={{ margin: '0 auto 16px' }} />
         <div className="admin-empty-title">Loading Fleet Directory</div>
-        <p className="admin-empty-desc">Connecting to Okada Book rider database...</p>
+        <p className="admin-empty-desc">Connecting to Meyourm rider database...</p>
       </div>
     );
   }
@@ -479,6 +572,76 @@ export const AdminRidersPage: React.FC = () => {
             {savingMomo ? 'Saving...' : 'Save MoMo'}
           </button>
         </form>
+      )}
+
+      {/* Rider "Forgot password?" Requests */}
+      {resetRequests.length > 0 && (
+        <div
+          style={{
+            marginBottom: 16,
+            padding: 14,
+            background: '#FFFBEB',
+            border: '1px solid #FCD34D',
+            borderRadius: 12,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10
+          }}
+        >
+          <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#92400E' }}>
+            <i className="fa-solid fa-key" style={{ marginRight: 6 }} />
+            Password Reset Requests ({resetRequests.length})
+          </div>
+          <div style={{ fontSize: '0.78rem', color: '#78350F' }}>
+            Call the rider on their <strong>registered number</strong> to confirm it's really them before resetting.
+          </div>
+          {resetRequests.map((req) => (
+            <div
+              key={req.id}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: 10,
+                background: '#FFFFFF',
+                padding: '10px 12px',
+                borderRadius: 10,
+                border: '1px solid #FDE68A'
+              }}
+            >
+              <div style={{ fontSize: '0.84rem' }}>
+                <strong>{req.riderName}</strong> ({req.riderPhone})
+                <div style={{ fontSize: '0.74rem', color: '#64748B', marginTop: 2 }}>
+                  Requested {new Date(req.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <a href={`tel:${req.riderPhone}`} className="admin-action-btn" style={{ textDecoration: 'none' }}>
+                  <i className="fa-solid fa-phone" style={{ color: '#059669' }} /> Call
+                </a>
+                <button
+                  type="button"
+                  className="admin-action-btn primary"
+                  onClick={() =>
+                    handleOpenPasswordReset({ riderId: req.riderId, name: req.riderName, phone: req.riderPhone })
+                  }
+                >
+                  <i className="fa-solid fa-key" /> Reset Password
+                </button>
+                <button
+                  type="button"
+                  className="admin-action-btn"
+                  disabled={dismissingRequestId === req.id}
+                  onClick={() => handleDismissResetRequest(req.id)}
+                  title="Dismiss if the caller could not be verified"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
       )}
 
       {/* MoMo Top-Up & Refund Approvals Banner (Always Visible at Top) */}
@@ -1562,11 +1725,218 @@ export const AdminRidersPage: React.FC = () => {
               <button
                 type="button"
                 className="admin-action-btn"
+                onClick={() =>
+                  handleOpenPasswordReset({
+                    riderId: selectedRider.id,
+                    name: selectedRider.fullName,
+                    phone: selectedRider.phoneNumber
+                  })
+                }
+              >
+                <i className="fa-solid fa-key" /> Reset Password
+              </button>
+              <button
+                type="button"
+                className="admin-action-btn"
                 onClick={() => setSelectedRider(null)}
               >
                 Close
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          ADMIN-ASSISTED PASSWORD RESET MODAL
+      ===================================================================== */}
+      {resetTarget && (
+        <div className="admin-modal-overlay" onClick={handleClosePasswordReset} style={{ zIndex: 1100 }}>
+          <div className="admin-modal-card" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
+            <div className="admin-modal-header">
+              <h3 className="admin-modal-title">Reset Password: {resetTarget.name}</h3>
+              <button
+                type="button"
+                className="admin-modal-close"
+                onClick={handleClosePasswordReset}
+                aria-label="Close"
+              >
+                <i className="fa-solid fa-xmark" />
+              </button>
+            </div>
+
+            {resetCompletedPassword ? (
+              <>
+                <div className="admin-modal-body">
+                  <div
+                    style={{
+                      padding: 12,
+                      borderRadius: 10,
+                      background: '#ECFDF5',
+                      border: '1px solid #A7F3D0',
+                      color: '#065F46',
+                      fontSize: '0.86rem',
+                      marginBottom: 14
+                    }}
+                  >
+                    ✅ Password reset. {resetTarget.name} has been signed out of all devices and will be asked to
+                    choose a new password when they sign in.
+                  </div>
+                  <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748B', textTransform: 'uppercase' }}>
+                    Temporary password
+                  </div>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                      marginTop: 6,
+                      padding: '10px 14px',
+                      borderRadius: 10,
+                      background: '#F8FAFC',
+                      border: '1px solid #CBD5E1'
+                    }}
+                  >
+                    <span style={{ fontFamily: 'monospace', fontSize: '1.3rem', fontWeight: 800, letterSpacing: '0.08em', flex: 1 }}>
+                      {resetCompletedPassword}
+                    </span>
+                    <button
+                      type="button"
+                      className={`admin-copy-pill ${copiedTempPassword ? 'copied' : ''}`}
+                      onClick={() => {
+                        navigator.clipboard?.writeText(resetCompletedPassword);
+                        setCopiedTempPassword(true);
+                        setTimeout(() => setCopiedTempPassword(false), 2000);
+                      }}
+                    >
+                      {copiedTempPassword ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                  <p style={{ fontSize: '0.8rem', color: '#475569', marginTop: 10, lineHeight: 1.5 }}>
+                    Tell the rider this password on the call, or send it to their registered number only.
+                  </p>
+                </div>
+                <div className="admin-modal-footer">
+                  <a
+                    href={`https://wa.me/${toWhatsAppNumber(resetTarget.phone)}?text=${encodeURIComponent(
+                      `Hello ${resetTarget.name}, your Meyourm rider temporary password is: ${resetCompletedPassword}\nSign in and you will be asked to set a new password.`
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="admin-action-btn success"
+                    style={{ textDecoration: 'none' }}
+                  >
+                    <i className="fa-brands fa-whatsapp" /> Send via WhatsApp
+                  </a>
+                  <button type="button" className="admin-action-btn primary" onClick={handleClosePasswordReset}>
+                    Done
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="admin-modal-body">
+                  <div
+                    style={{
+                      padding: 12,
+                      borderRadius: 10,
+                      background: '#FFFBEB',
+                      border: '1px solid #FDE68A',
+                      fontSize: '0.84rem',
+                      color: '#78350F',
+                      marginBottom: 14,
+                      lineHeight: 1.5
+                    }}
+                  >
+                    <strong>Verify first.</strong> Call <strong>{resetTarget.phone}</strong> (the number this rider registered
+                    with) and confirm you're speaking to {resetTarget.name}. Don't reset for a different number.
+                    <div style={{ marginTop: 8 }}>
+                      <a href={`tel:${resetTarget.phone}`} className="admin-action-btn" style={{ textDecoration: 'none' }}>
+                        <i className="fa-solid fa-phone" style={{ color: '#059669' }} /> Call {resetTarget.phone}
+                      </a>
+                    </div>
+                  </div>
+
+                  <label style={{ display: 'flex', gap: 8, alignItems: 'flex-start', fontSize: '0.85rem', marginBottom: 14, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={identityConfirmed}
+                      onChange={(e) => {
+                        setIdentityConfirmed(e.target.checked);
+                        if (resetError) setResetError(null);
+                      }}
+                      style={{ marginTop: 3 }}
+                    />
+                    <span>I called the registered number and confirmed this is the rider.</span>
+                  </label>
+
+                  <div className="admin-form-group">
+                    <label className="admin-form-label" htmlFor="temp-password-input">
+                      Temporary password
+                    </label>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input
+                        id="temp-password-input"
+                        type="text"
+                        value={tempPassword}
+                        onChange={(e) => {
+                          setTempPassword(e.target.value);
+                          if (resetError) setResetError(null);
+                        }}
+                        style={{
+                          flex: 1,
+                          padding: '9px 12px',
+                          borderRadius: 8,
+                          border: '1px solid #CBD5E1',
+                          fontFamily: 'monospace',
+                          fontSize: '1rem',
+                          letterSpacing: '0.06em'
+                        }}
+                        autoComplete="off"
+                      />
+                      <button
+                        type="button"
+                        className="admin-action-btn"
+                        onClick={() => setTempPassword(generateTemporaryPassword())}
+                        title="Generate a new temporary password"
+                      >
+                        <i className="fa-solid fa-rotate" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {resetError && (
+                    <div
+                      role="alert"
+                      style={{
+                        marginTop: 10,
+                        padding: '8px 12px',
+                        borderRadius: 8,
+                        background: '#FEF2F2',
+                        border: '1px solid #FECACA',
+                        color: '#991B1B',
+                        fontSize: '0.82rem'
+                      }}
+                    >
+                      {resetError}
+                    </div>
+                  )}
+                </div>
+                <div className="admin-modal-footer">
+                  <button type="button" className="admin-action-btn" onClick={handleClosePasswordReset}>
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="admin-action-btn danger"
+                    disabled={resettingPassword || !identityConfirmed}
+                    onClick={handleConfirmPasswordReset}
+                  >
+                    {resettingPassword ? 'Resetting...' : 'Reset Password'}
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

@@ -1,9 +1,17 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { adminService, type AnalyticsSummary } from '../../services';
+import { useRouter } from '../../router';
 import type { Order, OrderStatus, RiderWithStats } from '../../types';
 import './AdminPages.css';
 
+function getInitialTripSearch(searchStr: string): string {
+  if (!searchStr) return '';
+  const params = new URLSearchParams(searchStr);
+  return (params.get('phone') || params.get('search') || '').trim();
+}
+
 export const AdminTripsPage: React.FC = () => {
+  const { currentSearch, navigate } = useRouter();
   const [activeTab, setActiveTab] = useState<'trips' | 'analytics'>('trips');
 
   // Trips List State
@@ -17,8 +25,19 @@ export const AdminTripsPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
   const [riderFilter, setRiderFilter] = useState<string>('all');
   const [dateRangeFilter, setDateRangeFilter] = useState<'all' | 'today' | '7days' | '30days'>('all');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(() =>
+    getInitialTripSearch(typeof window !== 'undefined' ? window.location.search : '')
+  );
   const [riders, setRiders] = useState<RiderWithStats[]>([]);
+
+  useEffect(() => {
+    const urlQuery = getInitialTripSearch(currentSearch);
+    if (urlQuery) {
+      setActiveTab('trips');
+      setSearchQuery(urlQuery);
+      setCurrentPage(1);
+    }
+  }, [currentSearch]);
 
   // Analytics State
   const [analytics, setAnalytics] = useState<AnalyticsSummary | null>(null);
@@ -198,6 +217,52 @@ export const AdminTripsPage: React.FC = () => {
           </div>
 
           <div className="admin-card-body">
+            {currentSearch.includes('phone=') && searchQuery && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  flexWrap: 'wrap',
+                  padding: '10px 14px',
+                  marginBottom: 14,
+                  background: '#EFF6FF',
+                  border: '1px solid #BFDBFE',
+                  borderRadius: 10,
+                  fontSize: '0.84rem',
+                  color: '#1E3A8A'
+                }}
+              >
+                <span>
+                  <i className="fa-solid fa-user-check" style={{ marginRight: 6 }} />
+                  Showing trips for customer <strong>{searchQuery}</strong>
+                </span>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="admin-filter-btn"
+                    style={{ minHeight: 30, padding: '4px 10px' }}
+                    onClick={() => navigate('/portal/customers')}
+                  >
+                    &larr; Customers
+                  </button>
+                  <button
+                    type="button"
+                    className="admin-filter-btn"
+                    style={{ minHeight: 30, padding: '4px 10px' }}
+                    onClick={() => {
+                      setSearchQuery('');
+                      setCurrentPage(1);
+                      navigate('/portal/trips', { replace: true });
+                    }}
+                  >
+                    Clear Filter &times;
+                  </button>
+                </div>
+              </div>
+            )}
+
             {/* Toolbar Filters */}
             <div className="admin-toolbar">
               <div className="admin-search-wrap">
@@ -207,6 +272,7 @@ export const AdminTripsPage: React.FC = () => {
                 <input
                   type="text"
                   className="admin-search-input"
+                  style={{ paddingRight: searchQuery ? 34 : 12 }}
                   placeholder="Search ref (OKD-XXXX) or phone..."
                   value={searchQuery}
                   onChange={(e) => {
@@ -214,6 +280,31 @@ export const AdminTripsPage: React.FC = () => {
                     setCurrentPage(1);
                   }}
                 />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setCurrentPage(1);
+                      if (currentSearch) navigate('/portal/trips', { replace: true });
+                    }}
+                    aria-label="Clear search"
+                    title="Clear search"
+                    style={{
+                      position: 'absolute',
+                      right: 8,
+                      background: 'none',
+                      border: 'none',
+                      color: '#64748B',
+                      fontSize: '1.1rem',
+                      cursor: 'pointer',
+                      padding: '2px 6px',
+                      lineHeight: 1
+                    }}
+                  >
+                    &times;
+                  </button>
+                )}
               </div>
 
               <div className="admin-filter-group">

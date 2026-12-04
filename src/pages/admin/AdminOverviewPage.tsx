@@ -199,7 +199,7 @@ export const AdminOverviewPage: React.FC = () => {
       <div className="admin-empty-state">
         <div className="admin-spinner" style={{ margin: '0 auto 16px' }} />
         <div className="admin-empty-title">Loading Operations Data</div>
-        <p className="admin-empty-desc">Connecting to Okada Book database and aggregating live telemetry...</p>
+        <p className="admin-empty-desc">Connecting to Meyourm database and aggregating live telemetry...</p>
       </div>
     );
   }

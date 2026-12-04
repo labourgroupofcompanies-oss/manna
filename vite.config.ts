@@ -13,10 +13,19 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.png', 'apple-touch-icon.png', 'manna-mark.png', 'manna-logo.png', 'icons/*.png'],
+      includeAssets: [
+        'favicon.png',
+        'apple-touch-icon.png',
+        'meyourm-mark.png',
+        'meyourm-logo.png',
+        'meyourm-wordmark-white.png',
+        'manna-mark.png',
+        'manna-logo.png',
+        'icons/*.png'
+      ],
       manifest: {
-        name: 'Manna — Okada Booking',
-        short_name: 'Manna',
+        name: 'Meyourm — Okada Booking',
+        short_name: 'Meyourm',
         description: 'Fast, easy, reliable motorcycle (Okada) booking platform for Ghana',
         theme_color: '#063A9B',
         background_color: '#F5F8FF',

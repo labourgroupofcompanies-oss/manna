@@ -1,8 +1,8 @@
-# Okada Book 🏍️
+# Meyourm 🏍️
 
-> A simple motorcycle (Okada) booking platform designed for Ghana.
+> A fast, easy, reliable motorcycle (Okada) booking platform designed for Ghana.
 
-Okada Book connects customers requiring motorcycle transportation with available independent riders. The customer flow is streamlined to three steps:
+Meyourm connects customers requiring motorcycle transportation with available independent riders. The customer flow is streamlined to three steps:
 1. Enter phone number
 2. Describe request (text or voice note)
 3. Submit order

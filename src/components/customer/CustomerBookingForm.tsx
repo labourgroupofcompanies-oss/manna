@@ -59,6 +59,7 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
   const [extraNote, setExtraNote] = useState('');
   const [pickupTouched, setPickupTouched] = useState(false);
   const [destinationTouched, setDestinationTouched] = useState(false);
+  const [voiceTouched, setVoiceTouched] = useState(false);
   const [activeRouteField, setActiveRouteField] = useState<'pickup' | 'destination'>('pickup');
   const [recentPlaces, setRecentPlaces] = useState<string[]>(() => getRecentPlaces());
 
@@ -132,6 +133,17 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
       : Boolean(voiceRecorder.audioBlob) && !voiceRecorder.isRecording;
 
   const isFormValid = isPhoneValid && isOrderDetailsProvided;
+  const autoMatchedStation =
+    !pickupStation && orderMode === 'type' && pickup.trim() ? matchStation(pickup) : null;
+
+  const focusFieldById = (id: string) => {
+    if (typeof document === 'undefined') return;
+    const el = document.getElementById(id) as HTMLElement | null;
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.focus();
+    }
+  };
 
   const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setPhone(e.target.value);
@@ -178,7 +190,26 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
   // Handle Order Submission
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isFormValid || isSubmitting) return;
+    if (isSubmitting) return;
+
+    if (!isFormValid) {
+      setPhoneTouched(true);
+      if (orderMode === 'type') {
+        setPickupTouched(true);
+        setDestinationTouched(true);
+      } else {
+        setVoiceTouched(true);
+      }
+
+      if (!isPhoneValid) {
+        focusFieldById(phoneInputId);
+      } else if (orderMode === 'type' && !guidedValidation.pickupValid) {
+        focusFieldById(pickupInputId);
+      } else if (orderMode === 'type' && !guidedValidation.destinationValid) {
+        focusFieldById(destinationInputId);
+      }
+      return;
+    }
 
     // Trigger browser notification permission directly inside the user's tap gesture
     // (mobile Chrome & iOS PWA block Notification.requestPermission() after an async await)
@@ -304,6 +335,7 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
     setExtraNote('');
     setPickupTouched(false);
     setDestinationTouched(false);
+    setVoiceTouched(false);
     setSubmissionError(null);
     setPhoneTouched(false);
     voiceRecorder.resetRecording();
@@ -312,7 +344,7 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
   if (submittedOrder) {
     return (
       <div className="okada-screen-wrapper">
-        <MannaHeroBanner ariaLabel="Manna Hero Banner" />
+        <MannaHeroBanner ariaLabel="Meyourm Hero Banner" />
         <div className="okada-white-sheet order-success-sheet">
           <OrderTracker
             order={submittedOrder}
@@ -328,7 +360,7 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
 
   return (
     <div className="okada-screen-wrapper">
-      <MannaHeroBanner ariaLabel="Manna Branding Header" />
+      <MannaHeroBanner ariaLabel="Meyourm Branding Header" />
 
       <div className="okada-white-sheet">
         {/* Subtle online riders pill (only shown when riders are online) */}
@@ -391,9 +423,12 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
 
           {/* 2. Nearest Moto Station (dispatches to riders there first — separate from exact pickup spot) */}
           <div className="compact-field-group">
-            <label htmlFor={stationSelectId} className="compact-label">
-              Nearest Moto Station
-            </label>
+            <div className="compact-label-row">
+              <label htmlFor={stationSelectId} className="compact-label">
+                Nearest Moto Station
+              </label>
+              <span className="compact-optional-badge">Optional • Faster rider match</span>
+            </div>
             <div className="station-select-wrap">
               <span className="station-select-icon" aria-hidden="true">📍</span>
               <select
@@ -405,7 +440,7 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
                 }}
                 className="station-native-select"
               >
-                <option value="">Choose nearest station</option>
+                <option value="">Auto-detect or choose nearest station</option>
                 <optgroup label="Kadjebi Town">
                   {STATIONS_BY_ZONE['Kadjebi Town'].map((st) => (
                     <option key={st.slug} value={st.name}>
@@ -422,6 +457,11 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
                 </optgroup>
               </select>
             </div>
+            {autoMatchedStation && (
+              <span className="station-auto-match-hint">
+                ✓ Auto-matched to <strong>{autoMatchedStation.name}</strong> from your pickup spot
+              </span>
+            )}
           </div>
 
           {/* 3. Compact Ride / Parcel + Type / Voice Controls */}
@@ -659,8 +699,18 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
               <VoiceRecorder
                 recorder={voiceRecorder}
                 serviceType={serviceType}
-                onSwitchToText={() => setOrderMode('type')}
+                onSwitchToText={() => {
+                  setOrderMode('type');
+                  setVoiceTouched(false);
+                }}
               />
+              {voiceTouched && (!voiceRecorder.audioBlob || voiceRecorder.isRecording) && (
+                <div className="voice-validation-hint" role="alert">
+                  {voiceRecorder.isRecording
+                    ? 'Tap "Done" above to finish your voice note before submitting.'
+                    : 'Tap "Tap to Record" above to record your voice request first.'}
+                </div>
+              )}
             </div>
           )}
 
@@ -747,8 +797,9 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
           <div className="submit-row">
             <button
               type="submit"
-              disabled={!isFormValid || isSubmitting}
-              className="btn-order-ride"
+              disabled={isSubmitting}
+              aria-disabled={!isFormValid || isSubmitting}
+              className={`btn-order-ride ${!isFormValid && !isSubmitting ? 'is-incomplete' : ''}`}
               aria-label={serviceType === 'delivery' ? 'Order Delivery' : 'Order Ride'}
               aria-busy={isSubmitting}
             >

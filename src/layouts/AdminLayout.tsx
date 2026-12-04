@@ -135,11 +135,11 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
         <div className="admin-sidebar-header">
           <div className="admin-brand">
             <span className="admin-brand-icon">
-              <img src="/manna-mark.png" alt="Manna" className="admin-brand-logo-img" />
+              <img src="/meyourm-mark.png" alt="Meyourm" className="admin-brand-logo-img" />
             </span>
             {!sidebarCollapsed && (
               <div>
-                <div className="admin-brand-title">Manna</div>
+                <div className="admin-brand-title">Meyourm</div>
                 <span className="admin-badge-owner">Admin Portal</span>
               </div>
             )}
@@ -225,7 +225,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
               <i className="fa-solid fa-bars" />
             </button>
             <div className="admin-heading-wrap">
-              <img src="/manna-mark.png" alt="Manna" className="admin-mobile-logo-icon" />
+              <img src="/meyourm-mark.png" alt="Meyourm" className="admin-mobile-logo-icon" />
               <h1 className="admin-page-heading">{title}</h1>
             </div>
           </div>
@@ -375,7 +375,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
           <div className="admin-more-sheet-header">
             <div>
               <div className="admin-more-sheet-title">Admin Workspaces</div>
-              <div className="admin-more-sheet-subtitle">All sections of the Manna console</div>
+              <div className="admin-more-sheet-subtitle">All sections of the Meyourm console</div>
             </div>
             <button
               type="button"

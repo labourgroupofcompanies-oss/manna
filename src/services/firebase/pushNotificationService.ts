@@ -604,7 +604,7 @@ class PushNotificationService {
     await this.dispatchNotification({
       recipientType: 'customer',
       title: 'Ride Completed',
-      body: 'Thank you for riding with Manna.',
+      body: 'Thank you for riding with Meyourm.',
       orderReference: order.orderReference,
       recipientPhone: order.customerPhone,
       clickAction: `/?ref=${order.orderReference}&tab=track`,
@@ -864,7 +864,7 @@ class PushNotificationService {
   public triggerTestNotification(type: 'order' | 'ride' | 'admin' = 'order'): void {
     const testPayloads: Record<string, PushNotificationPayload> = {
       order: {
-        title: '🛵 KABA Ride Alert (Test)',
+        title: '🛵 Meyourm Ride Alert (Test)',
         body: 'New ride request nearby: Accra Central to Osu. Tap to view.',
         orderReference: 'OKD-TEST99',
         clickAction: '/rider',
@@ -878,7 +878,7 @@ class PushNotificationService {
         data: { type: 'test_ride' }
       },
       admin: {
-        title: '🛡️ KABA Admin System Notice (Test)',
+        title: '🛡️ Meyourm Admin System Notice (Test)',
         body: 'Operator dispatch channels and push services are verified operational.',
         clickAction: '/portal/settings',
         data: { type: 'test_admin' }

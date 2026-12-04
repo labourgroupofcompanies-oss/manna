@@ -156,13 +156,13 @@ export const adminService = {
 
     const cleanEmail = email.trim().toLowerCase();
     if (!cleanEmail || !password) {
-      return { success: false, error: 'Please enter both your administrator email and password.' };
+      return { success: false, error: 'Wrong login details' };
     }
 
     if (cleanEmail.startsWith('rider_') && cleanEmail.endsWith('@okadabook.com')) {
       return {
         success: false,
-        error: 'Rider phone-based accounts cannot be used for administrative access. Please log in via the Rider Portal.'
+        error: 'Wrong login details'
       };
     }
 
@@ -175,13 +175,13 @@ export const adminService = {
       if (authErr) {
         return {
           success: false,
-          error: authErr.message || 'Invalid administrator email or password.'
+          error: 'Wrong login details'
         };
       }
 
       const user = authData.user;
       if (!user) {
-        return { success: false, error: 'Authentication failed. Please try again.' };
+        return { success: false, error: 'Wrong login details' };
       }
 
       let adminUser: AdminUser | null = null;
@@ -204,15 +204,12 @@ export const adminService = {
         // Continue
       }
 
-      let lastAdminErr: { message: string } | null = null;
       if (!adminUser) {
-        const { data: adminRecord, error: adminErr } = await supabase
+        const { data: adminRecord } = await supabase
           .from('admin_users')
           .select('*')
           .eq('user_id', user.id)
           .maybeSingle();
-
-        lastAdminErr = adminErr;
 
         if (adminRecord) {
           adminUser = {
@@ -246,16 +243,13 @@ export const adminService = {
         await supabase.auth.signOut();
         return {
           success: false,
-          error: lastAdminErr
-            ? `Database Verification Error: ${lastAdminErr.message}`
-            : `Access Denied: Account ${cleanEmail} is authenticated, but not found in the public.admin_users table.`
+          error: 'Wrong login details'
         };
       }
 
       return { success: true, admin: adminUser };
-    } catch (err: unknown) {
-      const error = err as Error;
-      return { success: false, error: error.message || 'An unexpected login error occurred.' };
+    } catch {
+      return { success: false, error: 'Wrong login details' };
     }
   },
 
@@ -505,7 +499,16 @@ export const adminService = {
 
       if (search && search.trim()) {
         const q = search.trim();
-        query = query.or(`order_reference.ilike.%${q}%,customer_phone.ilike.%${q}%`);
+        const digits = q.replace(/[^\d+]/g, '').replace(/^\+/, '');
+        const normDigits = digits.startsWith('233') && digits.length === 12 ? '0' + digits.slice(3) : digits;
+        if (/^0\d{9}$/.test(normDigits)) {
+          const spaced = `${normDigits.slice(0, 3)} ${normDigits.slice(3, 6)} ${normDigits.slice(6)}`;
+          query = query.or(
+            `order_reference.ilike.%${q}%,customer_phone.ilike.%${q}%,customer_phone.ilike.%${normDigits}%,customer_phone.ilike.%${spaced}%`
+          );
+        } else {
+          query = query.or(`order_reference.ilike.%${q}%,customer_phone.ilike.%${q}%`);
+        }
       }
 
       if (dateRange !== 'all') {
@@ -1017,38 +1020,74 @@ export const adminService = {
       const orders = ordersRes.data || [];
       const dbCustomers = customersRes.data || [];
 
-      const customerMap = new Map<string, CustomerRecord>();
+      const customerMap = new Map<
+        string,
+        CustomerRecord & { seededOrdersCount: number; matchedOrdersCount: number }
+      >();
 
-      // 1. Seed from customers table if present
+      const toCanonicalPhoneKey = (rawPhone?: string | null): { key: string; display: string } | null => {
+        const trimmed = (rawPhone || '').trim();
+        if (!trimmed) return null;
+        const cleaned = trimmed.replace(/[^\d+]/g, '').replace(/^\+/, '');
+        const digits =
+          cleaned.startsWith('233') && cleaned.length === 12 ? '0' + cleaned.slice(3) : cleaned;
+        if (/^0\d{9}$/.test(digits)) {
+          return {
+            key: digits,
+            display: `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}`
+          };
+        }
+        return { key: trimmed.toLowerCase(), display: trimmed };
+      };
+
+      // 1. Seed from customers table if present (deduplicating any format variants of the same phone)
       dbCustomers.forEach((c) => {
-        const phone = c.phone_number?.trim();
-        if (!phone) return;
-        customerMap.set(phone, {
-          customerPhone: phone,
-          totalOrders: c.total_orders || 1,
-          completedOrders: 0,
-          cancelledOrders: 0,
-          textOrdersCount: 0,
-          voiceOrdersCount: 0,
-          firstOrderAt: c.first_order_at || c.created_at,
-          lastOrderAt: c.last_order_at || c.created_at
-        });
+        const resolved = toCanonicalPhoneKey(c.phone_number);
+        if (!resolved) return;
+
+        const existing = customerMap.get(resolved.key);
+        const firstAt = c.first_order_at || c.created_at;
+        const lastAt = c.last_order_at || c.created_at;
+
+        if (existing) {
+          existing.seededOrdersCount += c.total_orders || 1;
+          existing.totalOrders = existing.seededOrdersCount;
+          if (new Date(lastAt) > new Date(existing.lastOrderAt)) {
+            existing.lastOrderAt = lastAt;
+          }
+          if (new Date(firstAt) < new Date(existing.firstOrderAt)) {
+            existing.firstOrderAt = firstAt;
+          }
+        } else {
+          const seededCount = c.total_orders || 1;
+          customerMap.set(resolved.key, {
+            customerPhone: resolved.display,
+            totalOrders: seededCount,
+            seededOrdersCount: seededCount,
+            matchedOrdersCount: 0,
+            completedOrders: 0,
+            cancelledOrders: 0,
+            textOrdersCount: 0,
+            voiceOrdersCount: 0,
+            firstOrderAt: firstAt,
+            lastOrderAt: lastAt
+          });
+        }
       });
 
-      // 2. Aggregate & enrich from real orders (every order contact is recorded as a customer)
+      // 2. Aggregate & enrich from real orders (merging all format variants into one unique contact)
       orders.forEach((row) => {
-        const phone = row.customer_phone?.trim();
-        if (!phone) return;
+        const resolved = toCanonicalPhoneKey(row.customer_phone);
+        if (!resolved) return;
 
         const isVoice = row.order_type === 'voice';
         const isCompleted = row.status === 'completed';
         const isCancelled = row.status === 'cancelled';
 
-        const existing = customerMap.get(phone);
+        const existing = customerMap.get(resolved.key);
         if (existing) {
-          if (dbCustomers.length === 0) {
-            existing.totalOrders += 1;
-          }
+          existing.matchedOrdersCount += 1;
+          existing.totalOrders = Math.max(existing.matchedOrdersCount, existing.seededOrdersCount);
           if (isCompleted) existing.completedOrders += 1;
           if (isCancelled) existing.cancelledOrders += 1;
           if (isVoice) existing.voiceOrdersCount += 1;
@@ -1060,9 +1099,11 @@ export const adminService = {
             existing.firstOrderAt = row.created_at;
           }
         } else {
-          customerMap.set(phone, {
-            customerPhone: phone,
+          customerMap.set(resolved.key, {
+            customerPhone: resolved.display,
             totalOrders: 1,
+            seededOrdersCount: 0,
+            matchedOrdersCount: 1,
             completedOrders: isCompleted ? 1 : 0,
             cancelledOrders: isCancelled ? 1 : 0,
             voiceOrdersCount: isVoice ? 1 : 0,
@@ -1073,9 +1114,18 @@ export const adminService = {
         }
       });
 
-      return Array.from(customerMap.values()).sort(
-        (a, b) => new Date(b.lastOrderAt).getTime() - new Date(a.lastOrderAt).getTime()
-      );
+      return Array.from(customerMap.values())
+        .map((entry) => ({
+          customerPhone: entry.customerPhone,
+          totalOrders: entry.totalOrders,
+          completedOrders: entry.completedOrders,
+          cancelledOrders: entry.cancelledOrders,
+          textOrdersCount: entry.textOrdersCount,
+          voiceOrdersCount: entry.voiceOrdersCount,
+          firstOrderAt: entry.firstOrderAt,
+          lastOrderAt: entry.lastOrderAt
+        }))
+        .sort((a, b) => new Date(b.lastOrderAt).getTime() - new Date(a.lastOrderAt).getTime());
     } catch {
       return [];
     }
@@ -1562,6 +1612,103 @@ export const adminService = {
       return data.signedUrl;
     } catch {
       return null;
+    }
+  },
+
+  /**
+   * Fetch pending rider "Forgot password?" requests
+   */
+  async getPasswordResetRequests(): Promise<
+    Array<{
+      id: string;
+      riderId: string;
+      riderName: string;
+      riderPhone: string;
+      createdAt: string;
+    }>
+  > {
+    if (!isSupabaseConfigured || !supabase) return [];
+    try {
+      const { data, error } = await supabase
+        .from('rider_password_reset_requests')
+        .select('id, rider_id, phone_number, created_at, riders(full_name, phone_number)')
+        .eq('status', 'pending')
+        .order('created_at', { ascending: false });
+      if (error || !data) return [];
+      return data.map((row) => {
+        const riderRel = (row as Record<string, unknown>).riders as
+          | { full_name?: string; phone_number?: string }
+          | Array<{ full_name?: string; phone_number?: string }>
+          | null;
+        const rider = Array.isArray(riderRel) ? riderRel[0] : riderRel;
+        return {
+          id: row.id as string,
+          riderId: row.rider_id as string,
+          riderName: rider?.full_name || 'Rider',
+          riderPhone: rider?.phone_number || (row.phone_number as string),
+          createdAt: row.created_at as string
+        };
+      });
+    } catch {
+      return [];
+    }
+  },
+
+  /**
+   * Admin sets a temporary password for a rider (after verifying identity by phone).
+   * The rider is signed out everywhere and must choose a new password on next sign in.
+   */
+  async resetRiderPassword(
+    riderId: string,
+    temporaryPassword: string
+  ): Promise<{ success: boolean; error?: string }> {
+    if (!isSupabaseConfigured || !supabase) {
+      return { success: false, error: 'Backend is not configured.' };
+    }
+    if (!temporaryPassword || temporaryPassword.length < 6) {
+      return { success: false, error: 'Temporary password must be at least 6 characters.' };
+    }
+    try {
+      const { data, error } = await supabase.rpc('admin_reset_rider_password', {
+        p_rider_id: riderId,
+        p_new_password: temporaryPassword
+      });
+      if (error) {
+        return {
+          success: false,
+          error: error.message.includes('admin_reset_rider_password')
+            ? 'Password reset is not set up yet. Run migration 20261203000002 in Supabase.'
+            : error.message
+        };
+      }
+      if (!data?.success) {
+        return { success: false, error: data?.error || 'Could not reset password.' };
+      }
+      await this.logAdminAction('rider_password_reset', 'rider', riderId, 'Admin-assisted password reset');
+      return { success: true };
+    } catch (err: unknown) {
+      return { success: false, error: (err as Error).message || 'Could not reset password.' };
+    }
+  },
+
+  /**
+   * Dismiss a reset request (e.g. caller could not be verified)
+   */
+  async dismissPasswordResetRequest(requestId: string): Promise<{ success: boolean }> {
+    if (!isSupabaseConfigured || !supabase) return { success: false };
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const { error } = await supabase
+        .from('rider_password_reset_requests')
+        .update({
+          status: 'dismissed',
+          resolved_at: new Date().toISOString(),
+          resolved_by: sessionData?.session?.user?.id || null
+        })
+        .eq('id', requestId);
+      return { success: !error };
+    } catch {
+      return { success: false };
     }
   },
 

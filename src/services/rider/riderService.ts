@@ -1,6 +1,7 @@
 import { supabase, isSupabaseConfigured } from '../supabase';
 import {
   validateGhanaPhone,
+  normalizeGhanaPhone,
   matchStation,
   isOrderVisibleToRiderAtWave,
   MAX_STATION_CHANGES_PER_WEEK
@@ -79,19 +80,39 @@ export const riderService = {
     }
 
     try {
-      const authEmail = phoneToAuthEmail(normalizedPhone);
+      const canonicalDigits = normalizeGhanaPhone(normalizedPhone);
+      const authEmail = phoneToAuthEmail(canonicalDigits || normalizedPhone);
+      const duplicateErrorMsg = 'This phone number is already registered. Please sign in instead.';
 
-      // 4. Duplicate Check in riders table
+      // 4a. Server-side SECURITY DEFINER RPC check (bypasses RLS to catch any format variant immediately)
+      try {
+        const { data: isAlreadyRegistered, error: rpcCheckErr } = await supabase.rpc(
+          'check_rider_phone_registered',
+          { p_phone: canonicalDigits || normalizedPhone }
+        );
+        if (!rpcCheckErr && isAlreadyRegistered === true) {
+          return {
+            success: false,
+            error: duplicateErrorMsg
+          };
+        }
+      } catch {
+        // Fallback to direct checks below if RPC migration is not yet applied
+      }
+
+      // 4b. Direct fallback duplicate check in riders table across formatted & unformatted variants
+      const phoneVariants = Array.from(new Set([normalizedPhone, canonicalDigits].filter(Boolean)));
       const { data: existingRider } = await supabase
         .from('riders')
         .select('id')
-        .eq('phone_number', normalizedPhone)
+        .in('phone_number', phoneVariants)
+        .limit(1)
         .maybeSingle();
 
       if (existingRider) {
         return {
           success: false,
-          error: 'This phone number is already registered as a rider. Please log in.'
+          error: duplicateErrorMsg
         };
       }
 
@@ -109,10 +130,27 @@ export const riderService = {
         }
       });
 
+      // When Supabase email confirmation/obfuscation is enabled, signing up an existing email
+      // returns authError = null with an empty identities array (identities.length === 0).
+      if (
+        !authError &&
+        authData?.user &&
+        Array.isArray(authData.user.identities) &&
+        authData.user.identities.length === 0
+      ) {
+        return {
+          success: false,
+          error: duplicateErrorMsg
+        };
+      }
+
       if (authError) {
-        // Self-healing recovery: if auth user already exists (e.g. from an earlier attempt where profile creation failed),
-        // try signing in to recover and finish setting up the rider profile.
-        if (authError.message.toLowerCase().includes('already registered')) {
+        // Self-healing recovery ONLY for orphaned auth accounts without a rider profile;
+        // if a rider profile already exists, strictly reject duplicate registration and sign out.
+        if (
+          authError.message.toLowerCase().includes('already registered') ||
+          authError.message.toLowerCase().includes('already been registered')
+        ) {
           const { data: loginData, error: loginErr } = await supabase.auth.signInWithPassword({
             email: authEmail,
             password: payload.password
@@ -121,7 +159,7 @@ export const riderService = {
           if (loginErr || !loginData.user) {
             return {
               success: false,
-              error: 'An account with this phone number already exists. Please log in with your password.'
+              error: duplicateErrorMsg
             };
           }
 
@@ -133,13 +171,14 @@ export const riderService = {
             .maybeSingle();
 
           if (existingProfile) {
+            await supabase.auth.signOut().catch(() => {});
             return {
               success: false,
-              error: 'This phone number is already registered as a rider. Please log in.'
+              error: duplicateErrorMsg
             };
           }
 
-          // Found orphaned auth user without rider profile, resume registration
+          // Found orphaned auth user without rider profile, resume profile creation
           authUser = loginData.user;
         } else {
           return { success: false, error: authError.message };
@@ -159,6 +198,21 @@ export const riderService = {
             return {
               success: false,
               error: 'Supabase email confirmation is enabled. Please disable "Confirm email" in Supabase Dashboard (Authentication -> Providers -> Email) because Okada Book uses phone-based login.'
+            };
+          }
+
+          // Verify this user does not already own a rider profile
+          const { data: existingByUid } = await supabase
+            .from('riders')
+            .select('id')
+            .eq('user_id', loginData.user.id)
+            .maybeSingle();
+
+          if (existingByUid) {
+            await supabase.auth.signOut().catch(() => {});
+            return {
+              success: false,
+              error: duplicateErrorMsg
             };
           }
         }
@@ -205,6 +259,19 @@ export const riderService = {
         .single();
 
       if (riderErr) {
+        const errMsgLower = (riderErr.message || '').toLowerCase();
+        if (
+          riderErr.code === '23505' ||
+          errMsgLower.includes('duplicate') ||
+          errMsgLower.includes('unique') ||
+          errMsgLower.includes('already registered')
+        ) {
+          await supabase.auth.signOut().catch(() => {});
+          return {
+            success: false,
+            error: duplicateErrorMsg
+          };
+        }
         return {
           success: false,
           error: `Profile creation error: ${riderErr.message}. Make sure migration 20261115000001 is applied.`
@@ -254,7 +321,9 @@ export const riderService = {
   /**
    * Log in an existing rider using phone number and password
    */
-  async loginRider(payload: RiderLoginPayload): Promise<{ success: boolean; rider?: RiderProfile; error?: string }> {
+  async loginRider(
+    payload: RiderLoginPayload
+  ): Promise<{ success: boolean; rider?: RiderProfile; error?: string; mustChangePassword?: boolean }> {
     if (!isSupabaseConfigured || !supabase) {
       return {
         success: false,
@@ -263,8 +332,8 @@ export const riderService = {
     }
 
     const phoneCheck = validateGhanaPhone(payload.phoneNumber);
-    if (!phoneCheck.isValid || !phoneCheck.formatted) {
-      return { success: false, error: 'Please enter a valid Ghanaian phone number (e.g. 0245660622).' };
+    if (!phoneCheck.isValid || !phoneCheck.formatted || !payload.password) {
+      return { success: false, error: 'Wrong login details' };
     }
 
     try {
@@ -278,13 +347,13 @@ export const riderService = {
       if (authErr) {
         return {
           success: false,
-          error: 'Incorrect phone number or password. Please verify and try again.'
+          error: 'Wrong login details'
         };
       }
 
       const user = authData.user;
       if (!user) {
-        return { success: false, error: 'Login failed. Please try again.' };
+        return { success: false, error: 'Wrong login details' };
       }
 
       // Fetch rider profile
@@ -297,7 +366,7 @@ export const riderService = {
       if (profileErr || !riderRecord) {
         return {
           success: false,
-          error: 'Rider profile not found. If you have not registered, please complete registration first.'
+          error: 'Wrong login details'
         };
       }
 
@@ -340,10 +409,60 @@ export const riderService = {
         updatedAt: riderRecord.updated_at
       };
 
-      return { success: true, rider: profile };
-    } catch (err: unknown) {
-      const error = err as Error;
-      return { success: false, error: error.message || 'An error occurred during rider login.' };
+      return {
+        success: true,
+        rider: profile,
+        mustChangePassword: Boolean(
+          (user.user_metadata as Record<string, unknown> | undefined)?.must_change_password
+        )
+      };
+    } catch {
+      return { success: false, error: 'Wrong login details' };
+    }
+  },
+
+  /**
+   * Rider "Forgot password?" request.
+   * Always resolves as success so it never reveals whether a phone number is registered.
+   * An admin will call the rider on their registered number to verify and reset.
+   */
+  async requestPasswordReset(phone: string): Promise<{ success: boolean }> {
+    if (!isSupabaseConfigured || !supabase) return { success: true };
+    try {
+      const canonical = normalizeGhanaPhone(phone);
+      await supabase.rpc('request_rider_password_reset', { p_phone: canonical || phone.trim() });
+    } catch {
+      // Intentionally silent — identical response for every input
+    }
+    return { success: true };
+  },
+
+  /**
+   * Set a new password for the currently signed-in rider and clear the
+   * "must change password" flag set by an admin-assisted reset.
+   */
+  async setNewPassword(newPassword: string): Promise<{ success: boolean; error?: string }> {
+    if (!isSupabaseConfigured || !supabase) {
+      return { success: false, error: 'Service unavailable. Please try again.' };
+    }
+    if (!newPassword || newPassword.length < 6) {
+      return { success: false, error: 'Password must be at least 6 characters.' };
+    }
+    try {
+      const { error } = await supabase.auth.updateUser({
+        password: newPassword,
+        data: { must_change_password: false }
+      });
+      if (error) {
+        const msg = error.message.toLowerCase();
+        if (msg.includes('different from the old') || msg.includes('same')) {
+          return { success: false, error: 'Choose a new password that is different from the temporary one.' };
+        }
+        return { success: false, error: 'Could not update password. Please try again.' };
+      }
+      return { success: true };
+    } catch {
+      return { success: false, error: 'Could not update password. Please try again.' };
     }
   },
 
@@ -366,6 +485,13 @@ export const riderService = {
       const { data: sessionData } = await supabase.auth.getSession();
       const user = sessionData?.session?.user;
       if (!user) return null;
+
+      // A rider with an admin-issued temporary password must sign in again and choose
+      // a new password before a session can be restored.
+      if ((user.user_metadata as Record<string, unknown> | undefined)?.must_change_password) {
+        await supabase.auth.signOut().catch(() => {});
+        return null;
+      }
 
       const { data: riderRecord } = await supabase
         .from('riders')
@@ -1114,7 +1240,8 @@ export const riderService = {
         return { success: false, error: error.message || 'Could not submit top-up.' };
       }
       if (!data?.success) {
-        return { success: false, error: data?.error || 'Could not submit top-up.' };
+        const rawErr = (data?.error as string | undefined) || 'Could not submit top-up.';
+        return { success: false, error: rawErr.replace(/\bManna\b/g, 'Meyourm') };
       }
 
       // Ensure a notification record is created for Admin & Rider when a rider sends a payment ID
@@ -1135,12 +1262,14 @@ export const riderService = {
         // Non-fatal if notification record was already created by the RPC
       }
 
+      const rawMsg =
+        (data.message as string | undefined) ||
+        'Top-up submitted! Meyourm Support will confirm your MoMo payment and credit your wallet shortly.';
+
       return {
         success: true,
         requestId: data.request_id as string | undefined,
-        message:
-          data.message ||
-          'Top-up submitted! Manna Support will confirm your MoMo payment and credit your wallet shortly.'
+        message: rawMsg.replace(/\bManna\b/g, 'Meyourm')
       };
     } catch (err: unknown) {
       return { success: false, error: (err as Error).message || 'Could not submit top-up.' };

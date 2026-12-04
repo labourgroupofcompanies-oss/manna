@@ -52,14 +52,14 @@ try {
         return;
       }
 
-      const notificationTitle = payload.data?.title || 'Manna Ride Alert';
+      const notificationTitle = payload.data?.title || 'Meyourm Ride Alert';
       const clickAction = payload.data?.click_action || payload.fcmOptions?.link || '/';
 
       const notificationOptions = {
         body: payload.data?.body || 'You have a new update.',
         icon: payload.data?.icon || '/icons/notification-icon.png',
         badge: '/icons/notification-badge.png',
-        tag: payload.data?.orderReference || 'manna-notification',
+        tag: payload.data?.orderReference || 'meyourm-notification',
         data: {
           click_action: clickAction,
           ...payload.data
@@ -87,7 +87,7 @@ self.addEventListener('push', (event) => {
 
   try {
     const data = event.data.json();
-    const title = data.notification?.title || data.title || 'Manna Ride Alert';
+    const title = data.notification?.title || data.title || 'Meyourm Ride Alert';
     const body = data.notification?.body || data.body || 'You have a new notification.';
     const icon = data.notification?.icon || data.icon || '/icons/notification-icon.png';
     const clickAction = data.data?.click_action || data.click_action || '/';
@@ -96,7 +96,7 @@ self.addEventListener('push', (event) => {
       body,
       icon,
       badge: '/icons/notification-badge.png',
-      tag: data.data?.orderReference || 'manna-notification',
+      tag: data.data?.orderReference || 'meyourm-notification',
       data: {
         click_action: clickAction,
         ...data.data
@@ -109,7 +109,7 @@ self.addEventListener('push', (event) => {
   } catch {
     const text = event.data.text();
     event.waitUntil(
-      self.registration.showNotification('Manna', {
+      self.registration.showNotification('Meyourm', {
         body: text,
         icon: '/icons/notification-icon.png',
         badge: '/icons/notification-badge.png'

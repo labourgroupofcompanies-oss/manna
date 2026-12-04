@@ -397,7 +397,7 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
     const digits = phone.replace(/\D/g, '');
     const intl = digits.startsWith('0') ? `233${digits.slice(1)}` : digits;
     const text = encodeURIComponent(
-      `Hello, I am tracking my Manna ride (${currentOrder.orderReference}).`
+      `Hello, I am tracking my Meyourm ride (${currentOrder.orderReference}).`
     );
     return `https://wa.me/${intl}?text=${text}`;
   };
@@ -455,7 +455,7 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
                 : 'Rider details will appear here once accepted.')}
             {currentOrder.status === 'accepted' && 'Your rider is heading to your pickup spot.'}
             {currentOrder.status === 'assigned' && 'Your rider will contact you shortly.'}
-            {currentOrder.status === 'completed' && 'Thank you for riding with Manna.'}
+            {currentOrder.status === 'completed' && 'Thank you for riding with Meyourm.'}
             {currentOrder.status === 'cancelled' && 'You can book a new ride anytime.'}
           </p>
         </div>

@@ -43,7 +43,7 @@ export const RiderPage: React.FC = () => {
       <div className="rider-page-shell">
         <header className="rider-top-nav-bar">
           <div className="rider-brand-lockup">
-            <img src="/manna-logo.png" alt="Manna" className="rider-brand-logo" />
+            <img src="/meyourm-logo.png" alt="Meyourm" className="rider-brand-logo" />
             <span className="rider-nav-tag">Rider</span>
           </div>
         </header>
@@ -61,7 +61,7 @@ export const RiderPage: React.FC = () => {
       {!currentRider && (
         <header className="rider-top-nav-bar">
           <div className="rider-brand-lockup">
-            <img src="/manna-logo.png" alt="Manna" className="rider-brand-logo" />
+            <img src="/meyourm-logo.png" alt="Meyourm" className="rider-brand-logo" />
             <span className="rider-nav-tag">Rider Partner</span>
           </div>
         </header>

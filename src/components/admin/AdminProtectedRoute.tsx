@@ -102,7 +102,7 @@ export const AdminProtectedRoute: React.FC<AdminProtectedRouteProps> = ({ childr
           <h2 className="admin-denied-title">403 — Access Denied</h2>
           <p className="admin-denied-desc">
             You are signed in as <strong>{currentUserEmail}</strong>, but this account is not registered
-            with administrative privileges. The Okada Book Admin Portal is strictly restricted to the
+            with administrative privileges. The Meyourm Admin Portal is strictly restricted to the
             platform owner and authorized personnel.
           </p>
 

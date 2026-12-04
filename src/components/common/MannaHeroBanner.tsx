@@ -6,14 +6,14 @@ interface MannaHeroBannerProps {
 }
 
 export const MannaHeroBanner: React.FC<MannaHeroBannerProps> = ({
-  ariaLabel = 'Manna — Fast. Easy. Reliable'
+  ariaLabel = 'Meyourm — Fast. Easy. Reliable'
 }) => {
   return (
     <div className="manna-hero-banner" role="banner" aria-label={ariaLabel}>
       <div className="manna-hero-content">
         <img
-          src="/manna-wordmark-white.png"
-          alt="Manna"
+          src="/meyourm-wordmark-white.png"
+          alt="Meyourm"
           className="manna-hero-wordmark"
           draggable={false}
         />

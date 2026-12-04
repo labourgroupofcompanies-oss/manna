@@ -153,7 +153,7 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
           type: 'success',
           message:
             res.message ||
-            'Payment ID submitted! Manna Support will verify the exact SMS amount and credit your wallet shortly.'
+            'Payment ID submitted! Meyourm Support will verify the exact SMS amount and credit your wallet shortly.'
         });
         const reqs = await riderService.getManualTopupRequests(5);
         setPendingTopups(reqs);
@@ -1308,7 +1308,7 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
         <div className="station-modal-backdrop" role="dialog" aria-modal="true" aria-label="Rider Wallet Top Up">
           <div className="station-modal-card wallet-modal-card">
             <div className="wallet-modal-header">
-              <h3 className="station-modal-title">Manna Wallet</h3>
+              <h3 className="station-modal-title">Meyourm Wallet</h3>
               <button
                 type="button"
                 className="btn-wallet-close"
@@ -1502,7 +1502,7 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
           <form onSubmit={handleSubmitRefundRequest} className="station-modal-card">
             <h3 className="station-modal-title">Request Fee Refund</h3>
             <p className="station-modal-sub">
-              Order <strong>{refundOrder.orderReference}</strong> — Tell Manna Support what happened. Approved requests are credited directly to your wallet.
+              Order <strong>{refundOrder.orderReference}</strong> — Tell Meyourm Support what happened. Approved requests are credited directly to your wallet.
             </p>
 
             <select

@@ -240,7 +240,7 @@ export function displayNativeNotification(payload: PushNotificationPayload): voi
     body: payload.body,
     icon: payload.icon || '/icons/notification-icon.png',
     badge: '/icons/notification-badge.png',
-    tag: payload.tag || payload.orderReference || 'manna-alert',
+    tag: payload.tag || payload.orderReference || 'meyourm-alert',
     data: {
       click_action: payload.clickAction || '/',
       ...(payload.data || {})
@@ -294,7 +294,7 @@ export function onForegroundMessage(
 
     unsubscribeFn = onMessage(messaging, (payload) => {
       const parsed: PushNotificationPayload = {
-        title: payload.notification?.title || payload.data?.title || 'Manna',
+        title: payload.notification?.title || payload.data?.title || 'Meyourm',
         body: payload.notification?.body || payload.data?.body || '',
         icon: payload.notification?.icon || payload.data?.icon || '/icons/notification-icon.png',
         clickAction: payload.data?.click_action,

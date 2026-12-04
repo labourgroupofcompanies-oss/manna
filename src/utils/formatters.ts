@@ -10,6 +10,20 @@ export interface PhoneValidationResult {
 }
 
 /**
+ * Normalize any Ghana phone variant ("024 566 0622", "+233245660622", "233-24-566-0622", "0245660622")
+ * into a canonical 10-digit string ("0245660622") for strict deduplication and uniqueness checks.
+ */
+export function normalizeGhanaPhone(phone: string): string {
+  const cleaned = (phone || '').trim().replace(/[^\d+]/g, '');
+  if (!cleaned) return '';
+  let digits = cleaned.replace(/^\+/, '');
+  if (digits.startsWith('233') && digits.length === 12) {
+    digits = '0' + digits.slice(3);
+  }
+  return digits;
+}
+
+/**
  * Standardize Ghana phone number display
  * Formats: "024 566 0622" or "+233 24 566 0622"
  */

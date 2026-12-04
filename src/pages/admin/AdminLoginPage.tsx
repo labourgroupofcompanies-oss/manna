@@ -40,7 +40,7 @@ export const AdminLoginPage: React.FC = () => {
 
     const cleanEmail = email.trim();
     if (!cleanEmail || !password) {
-      setErrorMessage('Please enter both your administrator email and password.');
+      setErrorMessage('Wrong login details');
       return;
     }
 
@@ -50,11 +50,10 @@ export const AdminLoginPage: React.FC = () => {
       if (result.success) {
         navigate('/portal/dashboard', { replace: true });
       } else {
-        setErrorMessage(result.error || 'Login failed. Please verify your credentials.');
+        setErrorMessage('Wrong login details');
       }
-    } catch (err: unknown) {
-      const error = err as Error;
-      setErrorMessage(error.message || 'An error occurred during administrator authentication.');
+    } catch {
+      setErrorMessage('Wrong login details');
     } finally {
       setLoading(false);
     }
@@ -75,12 +74,12 @@ export const AdminLoginPage: React.FC = () => {
     <div className="admin-login-shell">
       <div className="admin-login-card">
         <div className="admin-login-brand">
-          <img src="/manna-logo.png" alt="Manna — Fast. Easy. Reliable" className="admin-login-logo" />
+          <img src="/meyourm-logo.png" alt="Meyourm — Fast. Easy. Reliable" className="admin-login-logo" />
           <div className="admin-login-badge">
             <i className="fa-solid fa-shield-halved" />
             <span>Administrator Access</span>
           </div>
-          <h1 className="admin-login-title">Manna Operations</h1>
+          <h1 className="admin-login-title">Meyourm Operations</h1>
           <p className="admin-login-subtitle">
             Fleet, verifications, and real-time dispatch control
           </p>
@@ -92,7 +91,7 @@ export const AdminLoginPage: React.FC = () => {
               <i className="fa-solid fa-triangle-exclamation" />
             </span>
             <div className="admin-login-error-text">
-              <strong>Authentication Error:</strong> {errorMessage}
+              <strong>{errorMessage}</strong>
             </div>
           </div>
         )}
@@ -114,7 +113,10 @@ export const AdminLoginPage: React.FC = () => {
                 placeholder="owner@okadabook.com"
                 autoComplete="email"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  if (errorMessage) setErrorMessage(null);
+                }}
                 disabled={loading}
                 required
               />
@@ -136,7 +138,10 @@ export const AdminLoginPage: React.FC = () => {
                 placeholder="Enter password"
                 autoComplete="current-password"
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (errorMessage) setErrorMessage(null);
+                }}
                 disabled={loading}
                 required
               />
