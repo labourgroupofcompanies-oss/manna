@@ -27,6 +27,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
           className={`dev-tab-btn ${activeSection === 'customer' ? 'active' : ''}`}
           onClick={() => navigate('/')}
         >
+          <i className="fa-solid fa-user" aria-hidden="true" style={{ marginRight: '6px' }} />
           Customer
         </button>
         <button
@@ -34,6 +35,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
           className={`dev-tab-btn ${activeSection === 'rider' ? 'active' : ''}`}
           onClick={() => navigate('/rider')}
         >
+          <i className="fa-solid fa-motorcycle" aria-hidden="true" style={{ marginRight: '6px' }} />
           Rider
         </button>
       </aside>

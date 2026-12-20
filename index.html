@@ -2,22 +2,158 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#063A9B" />
-    <meta name="description" content="Meyourm - Fast, easy, reliable motorcycle booking platform for Ghana" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Meyourm" />
+    <meta
+      name="description"
+      content="Book a verified Okada or motorbike ride and parcel delivery in Ghana with Meyourm. Fast moto booking by text or voice note, fixed area fares, and no upfront payment — pay your rider directly."
+    />
+    <meta
+      name="keywords"
+      content="okada booking, moto booking, motorbike booking Ghana, okada Ghana, book okada online, kadjebi okada, parcel delivery okada, motorbike taxi Ghana, meyourm, okada delivery"
+    />
+    <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
+    <meta name="author" content="Meyourm" />
+    <meta name="geo.region" content="GH" />
+    <meta name="geo.placename" content="Kadjebi, Ghana" />
+
+    <!-- Open Graph / WhatsApp / Facebook Sharing -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Meyourm" />
+    <meta property="og:locale" content="en_GH" />
+    <meta property="og:title" content="Meyourm — Fast Okada & Moto Booking in Ghana" />
+    <meta
+      property="og:description"
+      content="Book a verified Okada rider or parcel delivery in seconds by text or voice note. Fixed area fares, no upfront payment."
+    />
+    <meta property="og:image" content="/hero-rider-bg.jpg" />
+    <meta property="og:image:alt" content="Meyourm Okada and Motorbike Booking in Ghana" />
+
+    <!-- Twitter / X Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Meyourm — Fast Okada & Moto Booking in Ghana" />
+    <meta
+      name="twitter:description"
+      content="Book a verified Okada rider or parcel delivery in seconds. Fixed area fares, pay your rider directly."
+    />
+    <meta name="twitter:image" content="/hero-rider-bg.jpg" />
+
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-    <title>Meyourm — Fast. Easy. Reliable</title>
+    <title>Meyourm — Okada &amp; Moto Booking in Ghana | Motorbike Rides &amp; Parcel Delivery</title>
 
-    <!-- Professional Typography: Plus Jakarta Sans & Inter -->
+    <!-- Structured Data (JSON-LD) for Google Rich Results -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "LocalBusiness",
+            "@id": "#organization",
+            "name": "Meyourm",
+            "alternateName": ["Meyourm Okada Booking", "Meyourm Moto Booking"],
+            "description": "Fast, easy, and reliable Okada motorbike ride booking and parcel delivery platform in Kadjebi and Ghana.",
+            "image": "/icons/icon-512x512.png",
+            "logo": "/icons/icon-512x512.png",
+            "telephone": "+233245660622",
+            "priceRange": "GH₵",
+            "paymentAccepted": "Cash, Mobile Money",
+            "currenciesAccepted": "GHS",
+            "areaServed": [
+              { "@type": "City", "name": "Kadjebi" },
+              { "@type": "Country", "name": "Ghana" }
+            ],
+            "address": {
+              "@type": "PostalAddress",
+              "addressLocality": "Kadjebi",
+              "addressRegion": "Oti Region",
+              "addressCountry": "GH"
+            }
+          },
+          {
+            "@type": "WebApplication",
+            "name": "Meyourm Okada & Moto Booking",
+            "applicationCategory": "TravelApplication",
+            "operatingSystem": "Android, iOS, Web",
+            "offers": {
+              "@type": "Offer",
+              "price": "0",
+              "priceCurrency": "GHS"
+            },
+            "description": "Book an Okada motorbike ride or parcel pickup online in Ghana using text or voice note."
+          },
+          {
+            "@type": "FAQPage",
+            "mainEntity": [
+              {
+                "@type": "Question",
+                "name": "How do I book an Okada or motorbike on Meyourm?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Select your pickup and drop-off area (or record a quick voice note), enter your phone number, and tap Book Ride. A verified nearby Okada rider accepts and calls you immediately."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Do I pay upfront before the Okada arrives?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "No. There is no upfront online payment. You see the fixed fare before booking and pay your Okada rider directly when you arrive."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "Can I book an Okada for parcel delivery?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Yes. Choose Parcel Delivery on the booking form and only admin-approved, verified parcel riders will be dispatched to pick up and deliver your package safely."
+                }
+              },
+              {
+                "@type": "Question",
+                "name": "How do I track my Okada ride?",
+                "acceptedAnswer": {
+                  "@type": "Answer",
+                  "text": "Every booking gives you an order reference code so you can view live rider assignment, rider details, bike plate number, and trip status on the Track Order tab."
+                }
+              }
+            ]
+          }
+        ]
+      }
+    </script>
+
+    <!-- Preload above-the-fold hero assets for faster LCP -->
+    <link rel="preload" as="image" href="/hero-rider-bg.jpg" fetchpriority="high" />
+    <link rel="preload" as="image" href="/meyourm-wordmark-white.png" fetchpriority="high" />
+
+    <!-- Professional Typography: Plus Jakarta Sans & Inter (non-blocking) -->
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
+      rel="preload"
+      as="style"
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap"
     />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+      media="print"
+      onload="this.media='all'"
+    />
+    <noscript>
+      <link
+        href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap"
+        rel="stylesheet"
+      />
+    </noscript>
 
-    <!-- Font Awesome 6.5.2 Pro Icons -->
+    <!-- Font Awesome 6.5.2 Icons -->
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin />
     <link
       rel="stylesheet"
       href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.2/css/all.min.css"
@@ -28,6 +164,16 @@
   </head>
   <body>
     <div id="root"></div>
+    <noscript>
+      <main style="max-width:680px;margin:24px auto;padding:16px;font-family:system-ui,sans-serif;color:#0F172A;">
+        <h1>Meyourm — Okada &amp; Moto Booking in Ghana</h1>
+        <p>
+          Book a verified Okada motorbike ride or parcel delivery in Kadjebi and across Ghana.
+          Fixed area fares, no upfront payment — pay your rider directly when you arrive.
+        </p>
+        <p>Call or WhatsApp Meyourm Support: <strong>0245660622</strong>.</p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

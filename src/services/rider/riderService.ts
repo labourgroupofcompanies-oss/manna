@@ -4,7 +4,11 @@ import {
   normalizeGhanaPhone,
   matchStation,
   isOrderVisibleToRiderAtWave,
-  MAX_STATION_CHANGES_PER_WEEK
+  MAX_STATION_CHANGES_PER_WEEK,
+  MIN_RIDER_BALANCE,
+  DEFAULT_COMMISSION_PERCENT,
+  MIN_COMMISSION,
+  toFriendlyErrorMessage
 } from '../../utils';
 import { mediaUploadManager } from '../storage/mediaUploadManager';
 import { pushNotificationService } from '../firebase/pushNotificationService';
@@ -49,7 +53,7 @@ export const riderService = {
     if (!isSupabaseConfigured || !supabase) {
       return {
         success: false,
-        error: 'Supabase credentials are not configured in .env. Please connect Supabase to register riders.'
+        error: 'Registration is temporarily unavailable. Please try again shortly.'
       };
     }
 
@@ -181,7 +185,10 @@ export const riderService = {
           // Found orphaned auth user without rider profile, resume profile creation
           authUser = loginData.user;
         } else {
-          return { success: false, error: authError.message };
+          return {
+            success: false,
+            error: toFriendlyErrorMessage(authError, 'We could not create your account right now. Please try again.')
+          };
         }
       } else {
         authUser = authData.user;
@@ -197,7 +204,7 @@ export const riderService = {
           if (!loginData?.session) {
             return {
               success: false,
-              error: 'Supabase email confirmation is enabled. Please disable "Confirm email" in Supabase Dashboard (Authentication -> Providers -> Email) because Okada Book uses phone-based login.'
+              error: 'We could not finish setting up your account right now. Please contact support for help.'
             };
           }
 
@@ -274,7 +281,10 @@ export const riderService = {
         }
         return {
           success: false,
-          error: `Profile creation error: ${riderErr.message}. Make sure migration 20261115000001 is applied.`
+          error: toFriendlyErrorMessage(
+            riderErr,
+            'We could not complete your registration right now. Please try again.'
+          )
         };
       }
 
@@ -302,6 +312,7 @@ export const riderService = {
         profilePhotoPath: riderRecord.profile_photo_path,
         profilePhotoUrl,
         isAvailable: riderRecord.is_available,
+        canDeliverParcels: Boolean((riderRecord as Record<string, unknown>).can_deliver_parcels),
         verificationStatus: (riderRecord.verification_status || 'pending') as RiderVerificationStatus,
         verificationSubmittedAt: riderRecord.verification_submitted_at,
         verifiedAt: riderRecord.verified_at,
@@ -313,8 +324,10 @@ export const riderService = {
 
       return { success: true, rider: profile };
     } catch (err: unknown) {
-      const error = err as Error;
-      return { success: false, error: error.message || 'An error occurred during registration.' };
+      return {
+        success: false,
+        error: toFriendlyErrorMessage(err, 'We could not complete your registration right now. Please try again.')
+      };
     }
   },
 
@@ -327,7 +340,7 @@ export const riderService = {
     if (!isSupabaseConfigured || !supabase) {
       return {
         success: false,
-        error: 'Supabase credentials are not configured. Please add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.'
+        error: 'Sign-in is temporarily unavailable. Please try again shortly.'
       };
     }
 
@@ -400,6 +413,7 @@ export const riderService = {
         profilePhotoPath: riderRecord.profile_photo_path,
         profilePhotoUrl,
         isAvailable: riderRecord.is_available,
+        canDeliverParcels: Boolean((riderRecord as Record<string, unknown>).can_deliver_parcels),
         verificationStatus: (riderRecord.verification_status || 'pending') as RiderVerificationStatus,
         verificationSubmittedAt: riderRecord.verification_submitted_at,
         verifiedAt: riderRecord.verified_at,
@@ -409,12 +423,14 @@ export const riderService = {
         updatedAt: riderRecord.updated_at
       };
 
+      const mustChange =
+        Boolean((user.app_metadata as Record<string, unknown> | undefined)?.must_change_password) ||
+        Boolean((user.user_metadata as Record<string, unknown> | undefined)?.must_change_password);
+
       return {
         success: true,
         rider: profile,
-        mustChangePassword: Boolean(
-          (user.user_metadata as Record<string, unknown> | undefined)?.must_change_password
-        )
+        mustChangePassword: mustChange
       };
     } catch {
       return { success: false, error: 'Wrong login details' };
@@ -438,7 +454,7 @@ export const riderService = {
   },
 
   /**
-   * Set a new password for the currently signed-in rider and clear the
+   * Set a new password for the currently signed-in rider and clear the tamper-proof
    * "must change password" flag set by an admin-assisted reset.
    */
   async setNewPassword(newPassword: string): Promise<{ success: boolean; error?: string }> {
@@ -449,6 +465,21 @@ export const riderService = {
       return { success: false, error: 'Password must be at least 6 characters.' };
     }
     try {
+      // Prefer server-side RPC so raw_app_meta_data.must_change_password is cleared atomically
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('rider_complete_password_reset', {
+        p_new_password: newPassword
+      });
+
+      if (!rpcErr && rpcData) {
+        if (!rpcData.success) {
+          return { success: false, error: rpcData.error || 'Could not update password. Please try again.' };
+        }
+        // Refresh JWT session so updated app_metadata is reflected immediately
+        await supabase.auth.refreshSession().catch(() => {});
+        return { success: true };
+      }
+
+      // Fallback if RPC migration hasn't been applied yet
       const { error } = await supabase.auth.updateUser({
         password: newPassword,
         data: { must_change_password: false }
@@ -461,6 +492,41 @@ export const riderService = {
         return { success: false, error: 'Could not update password. Please try again.' };
       }
       return { success: true };
+    } catch {
+      return { success: false, error: 'Could not update password. Please try again.' };
+    }
+  },
+
+  /**
+   * Voluntary password change from the Rider Dashboard (verifies current password first)
+   */
+  async changeRiderPassword(
+    phoneNumber: string,
+    currentPassword: string,
+    newPassword: string
+  ): Promise<{ success: boolean; error?: string }> {
+    if (!isSupabaseConfigured || !supabase) {
+      return { success: false, error: 'Service unavailable. Please try again.' };
+    }
+    if (!currentPassword) {
+      return { success: false, error: 'Enter your current password.' };
+    }
+    if (!newPassword || newPassword.length < 6) {
+      return { success: false, error: 'New password must be at least 6 characters.' };
+    }
+    if (currentPassword === newPassword) {
+      return { success: false, error: 'New password must be different from your current password.' };
+    }
+    try {
+      const authEmail = phoneToAuthEmail(phoneNumber);
+      const { error: verifyErr } = await supabase.auth.signInWithPassword({
+        email: authEmail,
+        password: currentPassword
+      });
+      if (verifyErr) {
+        return { success: false, error: 'Current password is incorrect.' };
+      }
+      return this.setNewPassword(newPassword);
     } catch {
       return { success: false, error: 'Could not update password. Please try again.' };
     }
@@ -488,7 +554,10 @@ export const riderService = {
 
       // A rider with an admin-issued temporary password must sign in again and choose
       // a new password before a session can be restored.
-      if ((user.user_metadata as Record<string, unknown> | undefined)?.must_change_password) {
+      if (
+        (user.app_metadata as Record<string, unknown> | undefined)?.must_change_password ||
+        (user.user_metadata as Record<string, unknown> | undefined)?.must_change_password
+      ) {
         await supabase.auth.signOut().catch(() => {});
         return null;
       }
@@ -531,6 +600,7 @@ export const riderService = {
         profilePhotoPath: riderRecord.profile_photo_path,
         profilePhotoUrl,
         isAvailable: riderRecord.is_available,
+        canDeliverParcels: Boolean((riderRecord as Record<string, unknown>).can_deliver_parcels),
         verificationStatus: (riderRecord.verification_status || 'pending') as RiderVerificationStatus,
         verificationSubmittedAt: riderRecord.verification_submitted_at,
         verifiedAt: riderRecord.verified_at,
@@ -555,13 +625,13 @@ export const riderService = {
     error?: string;
   }> {
     if (!isSupabaseConfigured || !supabase) {
-      return { success: false, isAvailable, error: 'Supabase is not configured.' };
+      return { success: false, isAvailable, error: 'We could not update your status right now. Please try again.' };
     }
 
     try {
       const { data: userData } = await supabase.auth.getUser();
       if (!userData?.user) {
-        return { success: false, isAvailable, error: 'Authentication session expired.' };
+        return { success: false, isAvailable, error: 'Your session has expired. Please sign in again.' };
       }
 
       // Check if rider account is suspended OR has < GH₵ 3.00 (0.00) wallet balance before going online
@@ -576,12 +646,20 @@ export const riderService = {
           return {
             success: false,
             isAvailable: false,
-            error: 'Your rider account has been suspended by administration. You cannot go online.'
+            error: 'Your rider account is currently restricted. Please contact Meyourm Support for help.'
+          };
+        }
+
+        if (!riderRec?.verification_status || riderRec.verification_status !== 'approved') {
+          return {
+            success: false,
+            isAvailable: false,
+            error: 'Your account is waiting for verification. Our team will approve you shortly so you can go online.'
           };
         }
 
         const currentBalance = Number((riderRec as Record<string, unknown> | null)?.wallet_balance) || 0;
-        if (currentBalance < 3) {
+        if (currentBalance < MIN_RIDER_BALANCE) {
           // Ensure rider is forced offline in database
           await supabase
             .from('riders')
@@ -593,7 +671,7 @@ export const riderService = {
             isAvailable: false,
             insufficientBalance: true,
             walletBalance: currentBalance,
-            error: `Your account balance is GH₵ ${currentBalance.toFixed(2)}. You have been sent offline — please load at least GH₵ 3.00 into your wallet to go online and receive rides.`
+            error: `Your account balance is GH₵ ${currentBalance.toFixed(2)}. You have been sent offline — please top up your wallet to go online and receive rides.`
           };
         }
       }
@@ -604,13 +682,20 @@ export const riderService = {
         .eq('user_id', userData.user.id);
 
       if (error) {
-        return { success: false, isAvailable: !isAvailable, error: error.message };
+        return {
+          success: false,
+          isAvailable: !isAvailable,
+          error: toFriendlyErrorMessage(error, 'We could not update your status right now. Please try again.')
+        };
       }
 
       return { success: true, isAvailable };
     } catch (err: unknown) {
-      const error = err as Error;
-      return { success: false, isAvailable: !isAvailable, error: error.message };
+      return {
+        success: false,
+        isAvailable: !isAvailable,
+        error: toFriendlyErrorMessage(err, 'We could not update your status right now. Please try again.')
+      };
     }
   },
 
@@ -624,7 +709,7 @@ export const riderService = {
     error?: string;
   }> {
     if (!isSupabaseConfigured || !supabase) {
-      return { success: false, error: 'Supabase is not configured.' };
+      return { success: false, error: 'We could not update your station right now. Please try again.' };
     }
 
     const matched = matchStation(newStationName);
@@ -662,7 +747,7 @@ export const riderService = {
       // 2. Client-guarded fallback if SQL migration hasn't been run yet
       const { data: userData } = await supabase.auth.getUser();
       if (!userData?.user) {
-        return { success: false, error: 'Authentication session expired.' };
+        return { success: false, error: 'Your session has expired. Please sign in again.' };
       }
 
       const storageKey = `manna_rider_station_changes_${userData.user.id}`;
@@ -694,7 +779,10 @@ export const riderService = {
         .eq('user_id', userData.user.id);
 
       if (updateErr) {
-        return { success: false, error: updateErr.message };
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(updateErr, 'We could not update your station right now. Please try again.')
+        };
       }
 
       const nextCount = count + 1;
@@ -712,7 +800,10 @@ export const riderService = {
         changesRemaining: Math.max(0, MAX_STATION_CHANGES_PER_WEEK - nextCount)
       };
     } catch (err: unknown) {
-      return { success: false, error: (err as Error).message || 'Failed to update station.' };
+      return {
+        success: false,
+        error: toFriendlyErrorMessage(err, 'We could not update your station right now. Please try again.')
+      };
     }
   },
 
@@ -728,7 +819,7 @@ export const riderService = {
       if (!currentRider) return [];
 
       // If rider balance is 0.00 (< GH₵ 3.00), automatically send offline and block new rides
-      if ((currentRider.walletBalance ?? 0) < 3) {
+      if ((currentRider.walletBalance ?? 0) < MIN_RIDER_BALANCE) {
         if (currentRider.isAvailable) {
           await supabase
             .from('riders')
@@ -738,7 +829,7 @@ export const riderService = {
         return [];
       }
 
-      if (!currentRider.isAvailable || ['suspended', 'rejected'].includes(currentRider.verificationStatus)) {
+      if (!currentRider.isAvailable || currentRider.verificationStatus !== 'approved') {
         return [];
       }
 
@@ -746,26 +837,35 @@ export const riderService = {
       const { data: rpcData, error: rpcError } = await supabase.rpc('get_available_orders');
 
       if (!rpcError && Array.isArray(rpcData)) {
-        return rpcData.map((o: Record<string, unknown>) => ({
+        const mappedRpcOrders: AvailableOrderSummary[] = rpcData.map((o: Record<string, unknown>) => ({
           id: o.id as string,
           orderReference: o.order_reference as string,
           orderType: o.order_type as 'text' | 'voice',
+          serviceType: (o.service_type as 'ride' | 'delivery') || 'ride',
           orderDescription: (o.order_description as string) || null,
           voiceRecordingPath: (o.voice_recording_path as string) || null,
           customerComment: (o.customer_comment as string) || null,
           pickupStation:
             (o.pickup_station as string | null) ||
+            (o.pickup_area as string | null) ||
             matchStation((o.order_description as string) || '')?.name ||
             null,
+          pickupArea: (o.pickup_area as string | null) || null,
+          dropoffArea: (o.dropoff_area as string | null) || null,
+          fareAmount: o.fare_amount != null ? Number(o.fare_amount) : null,
           createdAt: o.created_at as string
         }));
+
+        return mappedRpcOrders.filter(
+          (o) => o.serviceType !== 'delivery' || Boolean(currentRider.canDeliverParcels)
+        );
       }
 
       // 2. Direct fallback query (protects customer phone and applies station wave filter client-side)
 
       const { data, error } = await supabase
         .from('orders')
-        .select('id, order_reference, order_type, order_description, voice_recording_path, customer_comment, created_at')
+        .select('id, order_reference, order_type, service_type, order_description, voice_recording_path, customer_comment, pickup_station, pickup_area, dropoff_area, fare_amount, created_at')
         .eq('status', 'pending')
         .is('rider_id', null)
         .order('created_at', { ascending: false })
@@ -778,21 +878,28 @@ export const riderService = {
           const rec = o as Record<string, unknown>;
           const pickupStation =
             (rec.pickup_station as string | null) ||
+            (rec.pickup_area as string | null) ||
             matchStation(o.order_description || '')?.name ||
             null;
           return {
             id: o.id,
             orderReference: o.order_reference,
             orderType: o.order_type as 'text' | 'voice',
+            serviceType: (rec.service_type as 'ride' | 'delivery') || 'ride',
             orderDescription: o.order_description,
             voiceRecordingPath: o.voice_recording_path,
             customerComment: (rec.customer_comment as string | null) ?? null,
             pickupStation,
+            pickupArea: (rec.pickup_area as string | null) ?? null,
+            dropoffArea: (rec.dropoff_area as string | null) ?? null,
+            fareAmount: rec.fare_amount != null ? Number(rec.fare_amount) : null,
             createdAt: o.created_at
           };
         })
-        .filter((o) =>
-          isOrderVisibleToRiderAtWave(o.pickupStation, currentRider.operatingArea, o.createdAt)
+        .filter(
+          (o) =>
+            (o.serviceType !== 'delivery' || Boolean(currentRider.canDeliverParcels)) &&
+            isOrderVisibleToRiderAtWave(o.pickupStation, currentRider.operatingArea, o.createdAt)
         );
     } catch {
       return [];
@@ -819,20 +926,75 @@ export const riderService = {
 
       if (error || !data) return [];
 
-      return data.map((o) => ({
-        id: o.id,
-        orderReference: o.order_reference,
-        customerPhone: o.customer_phone,
-        orderType: o.order_type as 'text' | 'voice',
-        orderDescription: o.order_description,
-        voiceRecordingPath: o.voice_recording_path,
-        customerComment: (o as Record<string, unknown>).customer_comment as string | null ?? null,
-        status: o.status,
-        createdAt: o.created_at,
-        acceptedAt: o.accepted_at || o.created_at
-      }));
+      return data.map((o) => {
+        const rec = o as Record<string, unknown>;
+        return {
+          id: o.id,
+          orderReference: o.order_reference,
+          customerPhone: o.customer_phone,
+          orderType: o.order_type as 'text' | 'voice',
+          serviceType: (rec.service_type as 'ride' | 'delivery') || 'ride',
+          orderDescription: o.order_description,
+          voiceRecordingPath: o.voice_recording_path,
+          customerComment: (rec.customer_comment as string | null) ?? null,
+          pickupArea: (rec.pickup_area as string | null) ?? null,
+          dropoffArea: (rec.dropoff_area as string | null) ?? null,
+          fareAmount: rec.fare_amount != null ? Number(rec.fare_amount) : null,
+          status: o.status,
+          createdAt: o.created_at,
+          acceptedAt: o.accepted_at || o.created_at
+        };
+      });
     } catch {
       return [];
+    }
+  },
+
+  /**
+   * Rider rejects / passes on a pending order.
+   * Hides the order from this rider while keeping it available for other riders.
+   */
+  async rejectOrder(
+    orderId: string,
+    reason?: string
+  ): Promise<{ success: boolean; error?: string }> {
+    if (!isSupabaseConfigured || !supabase) {
+      return { success: true };
+    }
+
+    try {
+      const { data, error } = await supabase.rpc('reject_order', {
+        p_order_id: orderId,
+        p_reason: reason?.trim() || null
+      });
+
+      if (error) {
+        // Graceful fallback if SQL migration hasn't been applied yet
+        if (error.message?.toLowerCase().includes('reject_order')) {
+          return { success: true };
+        }
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(error, 'We could not pass on this ride right now. Please try again.')
+        };
+      }
+
+      if (data && typeof data === 'object' && (data as { success?: boolean }).success === false) {
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(
+            (data as { error?: string }).error,
+            'We could not pass on this ride right now.'
+          )
+        };
+      }
+
+      return { success: true };
+    } catch (err: unknown) {
+      return {
+        success: false,
+        error: toFriendlyErrorMessage(err, 'We could not pass on this ride right now. Please try again.')
+      };
     }
   },
 
@@ -850,17 +1012,36 @@ export const riderService = {
     error?: string;
   }> {
     if (!isSupabaseConfigured || !supabase) {
-      return { success: false, error: 'Backend is not configured.' };
+      return { success: false, error: 'Service is temporarily unavailable. Please try again.' };
     }
 
     try {
+      // Enforce parcel delivery permission before accepting
+      const [currentRider, orderCheck] = await Promise.all([
+        this.getCurrentRider(),
+        supabase.from('orders').select('service_type').eq('id', orderId).maybeSingle()
+      ]);
+
+      if (
+        orderCheck.data?.service_type === 'delivery' &&
+        !currentRider?.canDeliverParcels
+      ) {
+        return {
+          success: false,
+          error: 'Only admin-approved parcel riders can accept parcel delivery requests.'
+        };
+      }
+
       // Invoke atomic accept_order RPC
       const { data, error } = await supabase.rpc('accept_order', {
         p_order_id: orderId
       });
 
       if (error) {
-        return { success: false, error: error.message };
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(error, 'We could not accept this ride right now. Please try again.')
+        };
       }
 
       if (!data || !data.success) {
@@ -870,7 +1051,10 @@ export const riderService = {
           insufficientBalance: isInsufficient,
           autoOffline: Boolean(data?.auto_offline || data?.autoOffline || isInsufficient),
           walletBalance: data?.wallet_balance != null ? Number(data.wallet_balance) : undefined,
-          error: data?.error || 'Order could not be accepted. It may have already been taken by another rider.'
+          error: toFriendlyErrorMessage(
+            data?.error,
+            'This ride is no longer available. Another rider may have just taken it.'
+          )
         };
       }
 
@@ -892,7 +1076,7 @@ export const riderService = {
 
       // If rider balance is now < GH₵ 3.00 (e.g. 0.00), force them offline automatically
       const shouldAutoOffline = Boolean(
-        data.autoOffline || data.auto_offline || (resolvedBalance !== undefined && resolvedBalance < 3)
+        data.autoOffline || data.auto_offline || (resolvedBalance !== undefined && resolvedBalance < MIN_RIDER_BALANCE)
       );
       if (shouldAutoOffline) {
         await this.toggleAvailability(false).catch(() => {});
@@ -909,17 +1093,23 @@ export const riderService = {
           orderReference: data.order.orderReference,
           customerPhone: data.order.customerPhone,
           orderType: data.order.orderType,
+          serviceType: data.order.serviceType || 'ride',
           orderDescription: data.order.orderDescription,
           voiceRecordingPath: data.order.voiceRecordingPath,
           customerComment: data.order.customerComment ?? data.order.customer_comment ?? null,
+          pickupArea: data.order.pickupArea ?? null,
+          dropoffArea: data.order.dropoffArea ?? null,
+          fareAmount: data.order.fareAmount != null ? Number(data.order.fareAmount) : null,
           status: data.order.status,
           createdAt: data.order.createdAt,
           acceptedAt: data.order.acceptedAt
         }
       };
     } catch (err: unknown) {
-      const error = err as Error;
-      return { success: false, error: error.message || 'Error accepting order.' };
+      return {
+        success: false,
+        error: toFriendlyErrorMessage(err, 'We could not accept this ride right now. Please try again.')
+      };
     }
   },
 
@@ -928,7 +1118,7 @@ export const riderService = {
    */
   async completeOrder(orderId: string): Promise<{ success: boolean; error?: string }> {
     if (!isSupabaseConfigured || !supabase) {
-      return { success: false, error: 'Backend is not configured.' };
+      return { success: false, error: 'Service is temporarily unavailable. Please try again.' };
     }
 
     try {
@@ -937,17 +1127,25 @@ export const riderService = {
       });
 
       if (error) {
-        return { success: false, error: error.message };
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(error, 'We could not mark this ride as completed right now. Please try again.')
+        };
       }
 
       if (!data || !data.success) {
-        return { success: false, error: data?.error || 'Could not complete order.' };
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(data?.error, 'We could not mark this ride as completed right now.')
+        };
       }
 
       return { success: true };
     } catch (err: unknown) {
-      const error = err as Error;
-      return { success: false, error: error.message };
+      return {
+        success: false,
+        error: toFriendlyErrorMessage(err, 'We could not mark this ride as completed right now. Please try again.')
+      };
     }
   },
 
@@ -1047,7 +1245,7 @@ export const riderService = {
     error?: string;
   }> {
     if (!isSupabaseConfigured || !supabase) {
-      return { success: false, error: 'Backend is not configured.' };
+      return { success: false, error: 'Payments are temporarily unavailable. Please try again shortly.' };
     }
     try {
       const callbackUrl =
@@ -1058,10 +1256,16 @@ export const riderService = {
       });
 
       if (error) {
-        return { success: false, error: error.message || 'Could not start Paystack payment.' };
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(error, 'We could not start your payment right now. Please try again.')
+        };
       }
       if (!data?.success || !data?.authorizationUrl) {
-        return { success: false, error: data?.error || 'Could not start Paystack payment.' };
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(data?.error, 'We could not start your payment right now. Please try again.')
+        };
       }
 
       return {
@@ -1070,7 +1274,10 @@ export const riderService = {
         reference: data.reference
       };
     } catch (err: unknown) {
-      return { success: false, error: (err as Error).message || 'Payment initialization failed.' };
+      return {
+        success: false,
+        error: toFriendlyErrorMessage(err, 'We could not start your payment right now. Please try again.')
+      };
     }
   },
 
@@ -1084,7 +1291,7 @@ export const riderService = {
     error?: string;
   }> {
     if (!isSupabaseConfigured || !supabase) {
-      return { success: false, error: 'Backend is not configured.' };
+      return { success: false, error: 'Service is temporarily unavailable. Please try again shortly.' };
     }
     try {
       const { data, error } = await supabase.functions.invoke('paystack-verify', {
@@ -1092,10 +1299,16 @@ export const riderService = {
       });
 
       if (error) {
-        return { success: false, error: error.message || 'Could not verify payment.' };
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(error, 'We could not confirm your payment yet. Please try again shortly.')
+        };
       }
       if (!data?.success) {
-        return { success: false, error: data?.error || 'Payment verification failed.' };
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(data?.error, 'We could not confirm your payment yet. Please try again shortly.')
+        };
       }
 
       return {
@@ -1104,7 +1317,10 @@ export const riderService = {
         walletBalance: Number(data.walletBalance) || 0
       };
     } catch (err: unknown) {
-      return { success: false, error: (err as Error).message || 'Payment verification failed.' };
+      return {
+        success: false,
+        error: toFriendlyErrorMessage(err, 'We could not confirm your payment yet. Please try again shortly.')
+      };
     }
   },
 
@@ -1117,7 +1333,7 @@ export const riderService = {
     error?: string;
   }> {
     if (!isSupabaseConfigured || !supabase) {
-      return { success: false, error: 'Backend is not configured.' };
+      return { success: false, error: 'Service is temporarily unavailable. Please try again shortly.' };
     }
     try {
       const { data, error } = await supabase.rpc('request_order_refund', {
@@ -1126,10 +1342,16 @@ export const riderService = {
       });
 
       if (error) {
-        return { success: false, error: error.message || 'Could not submit request.' };
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(error, 'We could not send your request right now. Please try again.')
+        };
       }
       if (!data?.success) {
-        return { success: false, error: data?.error || 'Could not submit request.' };
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(data?.error, 'We could not send your request right now. Please try again.')
+        };
       }
 
       return {
@@ -1137,7 +1359,10 @@ export const riderService = {
         message: data.message || 'Request submitted. Support will review and update your wallet.'
       };
     } catch (err: unknown) {
-      return { success: false, error: (err as Error).message || 'Could not submit request.' };
+      return {
+        success: false,
+        error: toFriendlyErrorMessage(err, 'We could not send your request right now. Please try again.')
+      };
     }
   },
 
@@ -1149,27 +1374,39 @@ export const riderService = {
     momoName: string;
     momoNetwork: string;
     feePerRide: number;
+    commissionPercent: number;
+    minCommission: number;
   }> {
     const fallback = {
       momoNumber: '0245660622',
-      momoName: 'Labour App Enterprise',
+      momoName: 'Meyourm Enterprise',
       momoNetwork: 'MTN MoMo',
-      feePerRide: 3
+      feePerRide: MIN_COMMISSION,
+      commissionPercent: DEFAULT_COMMISSION_PERCENT,
+      minCommission: MIN_COMMISSION
     };
     if (!isSupabaseConfigured || !supabase) return fallback;
     try {
       const { data, error } = await supabase
         .from('platform_payment_settings')
-        .select('momo_number, momo_name, momo_network, fee_per_ride')
+        .select('*')
         .eq('id', 1)
         .maybeSingle();
 
       if (error || !data) return fallback;
+      const rec = data as Record<string, unknown>;
+      const minCommission =
+        rec.min_commission != null ? Number(rec.min_commission) : MIN_COMMISSION;
       return {
-        momoNumber: data.momo_number || fallback.momoNumber,
-        momoName: data.momo_name || fallback.momoName,
-        momoNetwork: data.momo_network || fallback.momoNetwork,
-        feePerRide: Number(data.fee_per_ride) || 3
+        momoNumber: (rec.momo_number as string) || fallback.momoNumber,
+        momoName: (rec.momo_name as string) || fallback.momoName,
+        momoNetwork: (rec.momo_network as string) || fallback.momoNetwork,
+        feePerRide: minCommission,
+        commissionPercent:
+          rec.commission_percent != null
+            ? Number(rec.commission_percent)
+            : DEFAULT_COMMISSION_PERCENT,
+        minCommission
       };
     } catch {
       return fallback;
@@ -1225,7 +1462,7 @@ export const riderService = {
     transactionId: string;
   }): Promise<{ success: boolean; requestId?: string; message?: string; error?: string }> {
     if (!isSupabaseConfigured || !supabase) {
-      return { success: false, error: 'Backend is not configured.' };
+      return { success: false, error: 'Service is temporarily unavailable. Please try again shortly.' };
     }
     try {
       const cleanTx = params.transactionId.trim().toUpperCase().replace(/\s+/g, '');
@@ -1237,11 +1474,17 @@ export const riderService = {
       });
 
       if (error) {
-        return { success: false, error: error.message || 'Could not submit top-up.' };
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(error, 'We could not submit your top-up right now. Please try again.')
+        };
       }
       if (!data?.success) {
-        const rawErr = (data?.error as string | undefined) || 'Could not submit top-up.';
-        return { success: false, error: rawErr.replace(/\bManna\b/g, 'Meyourm') };
+        const rawErr = (data?.error as string | undefined) || 'We could not submit your top-up right now. Please try again.';
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(rawErr.replace(/\bManna\b/g, 'Meyourm'), 'We could not submit your top-up right now. Please try again.')
+        };
       }
 
       // Ensure a notification record is created for Admin & Rider when a rider sends a payment ID
@@ -1272,7 +1515,10 @@ export const riderService = {
         message: rawMsg.replace(/\bManna\b/g, 'Meyourm')
       };
     } catch (err: unknown) {
-      return { success: false, error: (err as Error).message || 'Could not submit top-up.' };
+      return {
+        success: false,
+        error: toFriendlyErrorMessage(err, 'We could not submit your top-up right now. Please try again.')
+      };
     }
   }
 };

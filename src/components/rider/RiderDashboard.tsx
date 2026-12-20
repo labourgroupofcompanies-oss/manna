@@ -1,6 +1,16 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { riderService, supabase, pushNotificationService, playNotificationChime } from '../../services';
-import { STATIONS_BY_ZONE, MAX_STATION_CHANGES_PER_WEEK } from '../../utils';
+import {
+  STATIONS_BY_ZONE,
+  MAX_STATION_CHANGES_PER_WEEK,
+  MIN_RIDER_BALANCE,
+  DEFAULT_COMMISSION_PERCENT,
+  MIN_COMMISSION,
+  computeCommission,
+  getSupportPhone,
+  getSupportTelLink,
+  getSupportWhatsAppLink
+} from '../../utils';
 import type {
   RiderProfile,
   RiderVerificationStatus,
@@ -17,11 +27,14 @@ interface RiderDashboardProps {
 }
 
 export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout }) => {
-  // Rider state — automatically offline if wallet balance is below GH₵ 3.00 (e.g. 0.00)
+  // Rider state — automatically offline if unverified or wallet balance is below the minimum commission
   const [isAvailable, setIsAvailable] = useState(
-    (rider.walletBalance ?? 0) >= 3 ? rider.isAvailable : false
+    rider.verificationStatus === 'approved' && (rider.walletBalance ?? 0) >= MIN_RIDER_BALANCE
+      ? rider.isAvailable
+      : false
   );
   const [verificationStatus, setVerificationStatus] = useState<RiderVerificationStatus>(rider.verificationStatus);
+  const [canDeliverParcels, setCanDeliverParcels] = useState<boolean>(Boolean(rider.canDeliverParcels));
   const [togglingAvailability, setTogglingAvailability] = useState(false);
 
   // Prepaid Wallet & Manual MoMo Top-up state
@@ -36,9 +49,19 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
   const [copiedMomo, setCopiedMomo] = useState(false);
   const [paymentInfo, setPaymentInfo] = useState({
     momoNumber: '0245660622',
-    momoName: 'Labour App Enterprise',
+    momoName: 'Meyourm Enterprise',
     momoNetwork: 'MTN MoMo'
   });
+  const [commissionPercent, setCommissionPercent] = useState<number>(DEFAULT_COMMISSION_PERCENT);
+  const [minCommission, setMinCommission] = useState<number>(MIN_COMMISSION);
+
+  useEffect(() => {
+    riderService.getPaymentSettings().then((s) => {
+      setCommissionPercent(s.commissionPercent);
+      setMinCommission(s.minCommission);
+    });
+  }, []);
+
   const [pendingTopups, setPendingTopups] = useState<
     Array<{
       id: string;
@@ -80,6 +103,8 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
         momoName: settings.momoName,
         momoNetwork: settings.momoNetwork
       });
+      setCommissionPercent(settings.commissionPercent);
+      setMinCommission(settings.minCommission);
       setPendingTopups(reqs);
     } finally {
       setLoadingTransactions(false);
@@ -128,11 +153,11 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
       return;
     }
 
-    // Anti-cheat check: block if rider pasted an SMS for e.g. GHS 3.00 and changed the amount to GH₵ 60.00
+    // Verify amount matches the MoMo SMS receipt
     if (detectedSmsAmount != null && Math.abs(numericAmount - detectedSmsAmount) > 0.01) {
       setActionFeedback({
         type: 'error',
-        message: `⚠️ Anti-Cheat Block: Your MoMo SMS receipt shows GH₵ ${detectedSmsAmount.toFixed(2)}, which does not match GH₵ ${numericAmount.toFixed(2)}.`
+        message: `The amount must match your MoMo SMS receipt (GH₵ ${detectedSmsAmount.toFixed(2)}). We updated it for you.`
       });
       setTopupAmount(String(detectedSmsAmount));
       return;
@@ -256,6 +281,58 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
   );
   const [registeringPush, setRegisteringPush] = useState(false);
 
+  // Change Password modal state
+  const [changePwdOpen, setChangePwdOpen] = useState(false);
+  const [currentPwd, setCurrentPwd] = useState('');
+  const [nextPwd, setNextPwd] = useState('');
+  const [confirmNextPwd, setConfirmNextPwd] = useState('');
+  const [savingPwd, setSavingPwd] = useState(false);
+  const [pwdError, setPwdError] = useState<string | null>(null);
+
+  const handleOpenChangePassword = () => {
+    setMenuOpen(false);
+    setCurrentPwd('');
+    setNextPwd('');
+    setConfirmNextPwd('');
+    setPwdError(null);
+    setChangePwdOpen(true);
+  };
+
+  const handleSubmitChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingPwd) return;
+    setPwdError(null);
+
+    if (!currentPwd) {
+      setPwdError('Enter your current password.');
+      return;
+    }
+    if (nextPwd.length < 6) {
+      setPwdError('New password must be at least 6 characters.');
+      return;
+    }
+    if (nextPwd !== confirmNextPwd) {
+      setPwdError('New passwords do not match.');
+      return;
+    }
+
+    setSavingPwd(true);
+    try {
+      const res = await riderService.changeRiderPassword(rider.phoneNumber, currentPwd, nextPwd);
+      if (!res.success) {
+        setPwdError(res.error || 'Could not update password.');
+        return;
+      }
+      setChangePwdOpen(false);
+      setCurrentPwd('');
+      setNextPwd('');
+      setConfirmNextPwd('');
+      setActionFeedback({ type: 'success', message: 'Password updated successfully.' });
+    } finally {
+      setSavingPwd(false);
+    }
+  };
+
   const handleTogglePushNotifications = async () => {
     setRegisteringPush(true);
     try {
@@ -268,7 +345,7 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
         if (res.success) {
           setNotificationsEnabled(true);
           playNotificationChime('order');
-          setActionFeedback({ type: 'success', message: '🔔 Push & sound alerts enabled! You will hear a chime on new dispatch orders.' });
+          setActionFeedback({ type: 'success', message: 'Push & sound alerts enabled! You will hear a chime on new dispatch orders.' });
         } else {
           setActionFeedback({ type: 'error', message: res.error || 'Could not enable push notifications.' });
         }
@@ -280,7 +357,7 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
 
   const handleTestAlertSound = () => {
     pushNotificationService.triggerTestNotification('order');
-    setActionFeedback({ type: 'info', message: '🔊 Tested rider dispatch notification & chime.' });
+    setActionFeedback({ type: 'info', message: 'Tested rider dispatch notification & chime.' });
   };
 
   // Auto-dismiss notification toast after 6 seconds
@@ -322,11 +399,12 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
         if (typeof freshRider.freeRidesRemaining === 'number') {
           setFreeRidesRemaining(freshRider.freeRidesRemaining);
         }
+        setCanDeliverParcels(Boolean(freshRider.canDeliverParcels));
       }
 
       // Auto-Offline Rule: If rider's account balance is < GH₵ 3.00 (e.g. 0.00),
       // immediately force them offline and do not fetch available rides
-      if (currentBal < 3) {
+      if (currentBal < MIN_RIDER_BALANCE) {
         setIsAvailable(false);
         setAvailableOrders([]);
         if (freshRider?.isAvailable) {
@@ -348,9 +426,9 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
     refreshDashboardData();
   }, [refreshDashboardData]);
 
-  // 2. Real-time Subscription for Available Orders (Only active when online AND walletBalance >= 3.00)
+  // 2. Real-time Subscription for Available Orders (Only active when verified, online, AND walletBalance >= minimum)
   useEffect(() => {
-    if (!isAvailable || walletBalance < 3 || !supabase) return;
+    if (verificationStatus !== 'approved' || !isAvailable || walletBalance < MIN_RIDER_BALANCE || !supabase) return;
 
     const ordersChannel = supabase
       .channel('rider-available-orders')
@@ -360,12 +438,21 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
         (payload) => {
           const newOrder = payload.new as Record<string, unknown>;
           if (newOrder.status === 'pending') {
+            const incomingServiceType = (newOrder.service_type as 'ride' | 'delivery') || 'ride';
+            // Only admin-approved parcel riders can see/receive parcel delivery orders
+            if (incomingServiceType === 'delivery' && !canDeliverParcels) {
+              return;
+            }
             const orderSummary: AvailableOrderSummary = {
               id: newOrder.id as string,
               orderReference: newOrder.order_reference as string,
               orderType: newOrder.order_type as 'text' | 'voice',
+              serviceType: incomingServiceType,
               orderDescription: (newOrder.order_description as string) || null,
               voiceRecordingPath: (newOrder.voice_recording_path as string) || null,
+              pickupArea: (newOrder.pickup_area as string | null) || null,
+              dropoffArea: (newOrder.dropoff_area as string | null) || null,
+              fareAmount: newOrder.fare_amount != null ? Number(newOrder.fare_amount) : null,
               createdAt: (newOrder.created_at as string) || new Date().toISOString()
             };
 
@@ -373,7 +460,10 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
             playNotificationChime('order');
             setActionFeedback({
               type: 'info',
-              message: `🛵 New ride available: ${orderSummary.orderReference}`
+              message:
+                incomingServiceType === 'delivery'
+                  ? `New parcel delivery available: ${orderSummary.orderReference}`
+                  : `New ride available: ${orderSummary.orderReference}`
             });
           }
         }
@@ -393,7 +483,7 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
     return () => {
       supabase.removeChannel(ordersChannel);
     };
-  }, [isAvailable, walletBalance]);
+  }, [verificationStatus, isAvailable, walletBalance, canDeliverParcels]);
 
   // 2b. Real-time Subscription for Rider Verification & Suspension Status
   useEffect(() => {
@@ -431,15 +521,28 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
           if (typeof updated.is_available === 'boolean') {
             const nextBal =
               updated.wallet_balance != null ? Number(updated.wallet_balance) || 0 : walletBalance;
-            setIsAvailable(nextBal >= 3 ? updated.is_available : false);
+            setIsAvailable(nextBal >= MIN_RIDER_BALANCE ? updated.is_available : false);
           }
           if (updated.wallet_balance != null) {
             const nextBal = Number(updated.wallet_balance) || 0;
             setWalletBalance(nextBal);
-            if (nextBal < 3) {
+            if (nextBal < MIN_RIDER_BALANCE) {
               setIsAvailable(false);
               setAvailableOrders([]);
             }
+          }
+          if (typeof updated.can_deliver_parcels === 'boolean') {
+            const nextParcelAllowed = updated.can_deliver_parcels;
+            setCanDeliverParcels(nextParcelAllowed);
+            if (!nextParcelAllowed) {
+              setAvailableOrders((prev) => prev.filter((o) => o.serviceType !== 'delivery'));
+            }
+            setActionFeedback({
+              type: nextParcelAllowed ? 'success' : 'info',
+              message: nextParcelAllowed
+                ? 'You are now approved to accept parcel delivery requests.'
+                : 'Parcel delivery access was updated by Meyourm Support.'
+            });
           }
           if (updated.free_rides_remaining != null) {
             setFreeRidesRemaining(Number(updated.free_rides_remaining) || 0);
@@ -469,7 +572,7 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
         riderService.getManualTopupRequests(5).then(setPendingTopups).catch(() => {});
         setActionFeedback({
           type: 'success',
-          message: `💰 ${notif.title} — ${notif.body}`
+          message: `${notif.title} — ${notif.body}`
         });
       } else if (notif.data?.type === 'wallet_topup_rejected') {
         riderService.getManualTopupRequests(5).then(setPendingTopups).catch(() => {});
@@ -485,22 +588,30 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
   // 3. Handle Availability Toggle
   const handleToggleAvailability = async () => {
     if (togglingAvailability) return;
-    if (verificationStatus === 'suspended') {
+    if (verificationStatus === 'suspended' || verificationStatus === 'rejected') {
       setActionFeedback({
         type: 'error',
-        message: 'Your rider account is currently restricted. Please contact support.'
+        message: 'Your rider account is currently restricted. Please contact Meyourm Support.'
+      });
+      return;
+    }
+
+    if (verificationStatus !== 'approved') {
+      setActionFeedback({
+        type: 'info',
+        message: 'Your account is pending verification. Once approved by Meyourm Support, you can go online.'
       });
       return;
     }
 
     const targetState = !isAvailable;
     // Block going online when wallet balance is 0.00 (< GH₵ 3.00)
-    if (targetState && walletBalance < 3) {
+    if (targetState && walletBalance < MIN_RIDER_BALANCE) {
       setIsAvailable(false);
       setAvailableOrders([]);
       setActionFeedback({
         type: 'error',
-        message: `Your account balance is GH₵ ${walletBalance.toFixed(2)}. You must load at least GH₵ 3.00 into your wallet before going online to receive rides.`
+        message: `Your account balance is GH₵ ${walletBalance.toFixed(2)}. Please top up your wallet before going online.`
       });
       handleOpenWallet();
       return;
@@ -544,10 +655,13 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
   // 4. Handle Order Acceptance
   const handleAcceptOrder = async (orderId: string) => {
     if (processingOrderId) return;
-    if (verificationStatus === 'suspended') {
+    if (verificationStatus !== 'approved') {
       setActionFeedback({
         type: 'error',
-        message: 'Your rider account is suspended. You cannot accept orders.'
+        message:
+          verificationStatus === 'suspended' || verificationStatus === 'rejected'
+            ? 'Your rider account is restricted. Please contact Meyourm Support.'
+            : 'Your account must be verified before you can accept rides.'
       });
       return;
     }
@@ -569,7 +683,7 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
             type: 'error',
             message:
               result.error ||
-              'Your wallet balance is GH₵ 0.00. You have been sent offline — please top up at least GH₵ 3.00 via MoMo to receive rides.'
+              'Your wallet balance is too low for this ride. Please top up via MoMo.'
           });
           handleOpenWallet();
           return;
@@ -591,13 +705,20 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
         setFreeRidesRemaining(result.freeRidesRemaining);
       }
 
-      const wasSentOffline = Boolean(result.autoOffline || nextBalance < 3);
+      const wasSentOffline = Boolean(result.autoOffline || nextBalance < MIN_RIDER_BALANCE);
       if (wasSentOffline) {
         setIsAvailable(false);
         setAvailableOrders([]);
       }
 
-      const acceptedOrder = result.order;
+      const matchedAvailable = availableOrders.find((o) => o.id === orderId);
+      const acceptedOrder: ActiveRiderOrder = {
+        ...result.order,
+        serviceType: result.order.serviceType || matchedAvailable?.serviceType,
+        pickupArea: result.order.pickupArea ?? matchedAvailable?.pickupArea ?? null,
+        dropoffArea: result.order.dropoffArea ?? matchedAvailable?.dropoffArea ?? null,
+        fareAmount: result.order.fareAmount ?? matchedAvailable?.fareAmount ?? null
+      };
       setAvailableOrders((prev) => prev.filter((o) => o.id !== orderId));
       setActiveOrders((prev) => [acceptedOrder, ...prev]);
       setActiveTab('active');
@@ -623,12 +744,35 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
           ? ` (-GH₵ ${result.chargedAmount.toFixed(2)} deducted • Wallet: GH₵ ${nextBalance.toFixed(2)})`
           : ` (Wallet: GH₵ ${nextBalance.toFixed(2)})`;
       const offlineNote = wasSentOffline
-        ? ' • Wallet is now below GH₵ 3.00: you have been automatically sent offline for new rides until you load your account'
+        ? ' • Wallet is low: you are now offline until you top up'
         : '';
 
       setActionFeedback({
         type: 'success',
         message: `Order ${acceptedOrder.orderReference} accepted${chargeNote}${offlineNote}.`
+      });
+    } finally {
+      setProcessingOrderId(null);
+    }
+  };
+
+  // 4b. Handle Reject / Pass Order (hides from this rider, leaves open for others)
+  const handleRejectOrder = async (orderId: string, orderRef: string) => {
+    setProcessingOrderId(orderId);
+    setActionFeedback(null);
+    try {
+      const result = await riderService.rejectOrder(orderId);
+      if (!result.success) {
+        setActionFeedback({
+          type: 'error',
+          message: result.error || 'Could not reject order. Please try again.'
+        });
+        return;
+      }
+      setAvailableOrders((prev) => prev.filter((o) => o.id !== orderId));
+      setActionFeedback({
+        type: 'info',
+        message: `Order ${orderRef} rejected. Other riders can still pick it up.`
       });
     } finally {
       setProcessingOrderId(null);
@@ -657,7 +801,9 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
         pushNotificationService.notifyOrderCompleted({
           orderReference: completedOrder.orderReference,
           customerPhone: completedOrder.customerPhone,
-          riderVerificationStatus: verificationStatus
+          riderVerificationStatus: verificationStatus,
+          riderName: rider.fullName,
+          riderPhone: rider.phoneNumber
         }).catch(() => {});
       }
 
@@ -770,9 +916,20 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
                 {verificationStatus === 'suspended' && (
                   <span className="rider-status-pill suspended">Restricted</span>
                 )}
+                {canDeliverParcels && verificationStatus === 'approved' && (
+                  <span
+                    className="rider-status-pill"
+                    style={{ background: '#DBEAFE', color: '#1D4ED8', fontSize: '0.68rem', padding: '2px 7px', borderRadius: 999, fontWeight: 700 }}
+                  >
+                    <i className="fa-solid fa-box" aria-hidden="true" style={{ marginRight: 4 }} />
+                    Parcels
+                  </span>
+                )}
               </div>
               <span className="dash-rider-meta">
-                <span className="meta-star">★</span>{' '}
+                <span className="meta-star" aria-hidden="true">
+                  <i className="fa-solid fa-star" />
+                </span>{' '}
                 {rider.averageRating != null && (rider.totalRatings || 0) > 0
                   ? rider.averageRating.toFixed(1)
                   : 'New'}{' '}
@@ -786,17 +943,19 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
             <button
               type="button"
               role="switch"
-              aria-checked={verificationStatus !== 'suspended' && isAvailable}
+              aria-checked={verificationStatus === 'approved' && isAvailable}
               aria-label={isAvailable ? 'Go Offline' : 'Go Online'}
-              disabled={togglingAvailability || verificationStatus === 'suspended'}
+              disabled={togglingAvailability || verificationStatus !== 'approved'}
               onClick={handleToggleAvailability}
               className={`btn-duty-switch ${
-                verificationStatus === 'suspended' ? 'suspended' : isAvailable ? 'online' : 'offline'
+                verificationStatus !== 'approved' ? 'suspended' : isAvailable ? 'online' : 'offline'
               }`}
             >
               <span className="duty-switch-label">
-                {verificationStatus === 'suspended'
+                {verificationStatus === 'suspended' || verificationStatus === 'rejected'
                   ? 'Locked'
+                  : verificationStatus !== 'approved'
+                  ? 'Pending'
                   : togglingAvailability
                   ? '...'
                   : isAvailable
@@ -817,11 +976,7 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
                 aria-expanded={menuOpen}
                 aria-label="Rider menu"
               >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <circle cx="12" cy="5" r="2" />
-                  <circle cx="12" cy="12" r="2" />
-                  <circle cx="12" cy="19" r="2" />
-                </svg>
+                <i className="fa-solid fa-ellipsis-vertical" aria-hidden="true" />
                 {!notificationsEnabled && <span className="menu-alert-dot" aria-hidden="true" />}
               </button>
 
@@ -837,7 +992,7 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
                     }}
                     disabled={registeringPush}
                   >
-                    <span>{notificationsEnabled ? '🔔' : '🔕'}</span>
+                    <i className={`fa-solid ${notificationsEnabled ? 'fa-bell' : 'fa-bell-slash'}`} aria-hidden="true" />
                     <span>{notificationsEnabled ? 'Alerts: On' : 'Enable Alerts'}</span>
                   </button>
                   <button
@@ -849,9 +1004,40 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
                       setMenuOpen(false);
                     }}
                   >
-                    <span>🔊</span>
+                    <i className="fa-solid fa-volume-high" aria-hidden="true" />
                     <span>Test Alert Sound</span>
                   </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="rider-menu-item"
+                    onClick={handleOpenChangePassword}
+                  >
+                    <i className="fa-solid fa-key" aria-hidden="true" />
+                    <span>Change Password</span>
+                  </button>
+                  <a
+                    href={getSupportTelLink()}
+                    role="menuitem"
+                    className="rider-menu-item"
+                    style={{ textDecoration: 'none' }}
+                    onClick={() => setMenuOpen(false)}
+                  >
+                    <i className="fa-solid fa-phone" aria-hidden="true" />
+                    <span>Call Support ({getSupportPhone()})</span>
+                  </a>
+                  <a
+                    href={getSupportWhatsAppLink(`Hello Meyourm Support, I am rider ${rider.fullName} (${rider.phoneNumber}) and I need help.`)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    role="menuitem"
+                    className="rider-menu-item"
+                    style={{ textDecoration: 'none' }}
+                    onClick={() => setMenuOpen(false)}
+                  >
+                    <i className="fa-brands fa-whatsapp" aria-hidden="true" />
+                    <span>WhatsApp Support</span>
+                  </a>
                   <div className="rider-menu-divider" />
                   <button
                     type="button"
@@ -862,7 +1048,7 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
                       onLogout();
                     }}
                   >
-                    <span>↪</span>
+                    <i className="fa-solid fa-right-from-bracket" aria-hidden="true" />
                     <span>Sign Out</span>
                   </button>
                 </div>
@@ -883,20 +1069,32 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
           >
             <span className="strip-tile-label">Station</span>
             <span className="strip-tile-value">
-              <span className="strip-truncate">📍 {currentStation}</span>
-              <span className="strip-chevron">▾</span>
+              <span className="strip-truncate">
+                <i className="fa-solid fa-location-dot" aria-hidden="true" style={{ marginRight: '5px' }} />
+                {currentStation}
+              </span>
+              <span className="strip-chevron" aria-hidden="true">
+                <i className="fa-solid fa-chevron-down" style={{ fontSize: '0.7rem' }} />
+              </span>
             </span>
           </button>
 
           <button
             type="button"
             className={`rider-strip-tile wallet-tile ${
-              freeRidesRemaining === 0 && walletBalance < 3 ? 'low' : ''
+              freeRidesRemaining === 0 && walletBalance < MIN_RIDER_BALANCE ? 'low' : ''
             }`}
             onClick={handleOpenWallet}
           >
             <span className="strip-tile-label">
-              Wallet {freeRidesRemaining > 0 ? `• 🎁 ${freeRidesRemaining} Free` : ''}
+              Wallet
+              {freeRidesRemaining > 0 && (
+                <>
+                  {' • '}
+                  <i className="fa-solid fa-gift" aria-hidden="true" style={{ marginRight: '4px' }} />
+                  {freeRidesRemaining} Free
+                </>
+              )}
             </span>
             <span className="strip-tile-value">
               <span>GH₵ {walletBalance.toFixed(2)}</span>
@@ -937,6 +1135,17 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
         {actionFeedback && (
           <div className={`dash-alert ${actionFeedback.type} rider-nav-toast`} role="alert">
             <div className="rider-toast-content">
+              <i
+                className={`fa-solid ${
+                  actionFeedback.type === 'success'
+                    ? 'fa-circle-check'
+                    : actionFeedback.type === 'error'
+                    ? 'fa-circle-exclamation'
+                    : 'fa-circle-info'
+                }`}
+                aria-hidden="true"
+                style={{ marginRight: '8px' }}
+              />
               <span className="rider-toast-text">{actionFeedback.message}</span>
             </div>
             <button
@@ -945,7 +1154,7 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
               onClick={() => setActionFeedback(null)}
               aria-label="Dismiss message"
             >
-              ✕
+              <i className="fa-solid fa-xmark" aria-hidden="true" />
             </button>
           </div>
         )}
@@ -1009,22 +1218,64 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
       {/* 6. TAB 1: Available Orders */}
       {activeTab === 'available' && (
         <div className="orders-list-clean">
-          {verificationStatus === 'suspended' ? (
+          {verificationStatus === 'suspended' || verificationStatus === 'rejected' ? (
             <div className="simple-empty-state">
-              <h3 className="simple-empty-title" style={{ color: '#DC2626' }}>Account Suspended</h3>
+              <h3 className="simple-empty-title" style={{ color: '#DC2626' }}>Account Restricted</h3>
               <p className="simple-empty-desc">
-                Dispatch disabled. Please contact support.
+                Your rider account is currently restricted. Please contact Meyourm Support for assistance.
               </p>
+              <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap', marginTop: '10px' }}>
+                <a href={getSupportTelLink()} className="btn-empty-refresh" style={{ textDecoration: 'none' }}>
+                  <i className="fa-solid fa-phone" aria-hidden="true" style={{ marginRight: '6px' }} />
+                  Call {getSupportPhone()}
+                </a>
+                <a
+                  href={getSupportWhatsAppLink(`Hello Meyourm Support, I am rider ${rider.fullName} (${rider.phoneNumber}) asking about my account status.`)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-empty-refresh"
+                  style={{ textDecoration: 'none', background: '#16A34A', color: '#FFFFFF', borderColor: '#16A34A' }}
+                >
+                  <i className="fa-brands fa-whatsapp" aria-hidden="true" style={{ marginRight: '6px' }} />
+                  WhatsApp Support
+                </a>
+              </div>
+            </div>
+          ) : verificationStatus !== 'approved' ? (
+            <div className="simple-empty-state">
+              <div style={{ fontSize: '1.8rem', color: '#063A9B', marginBottom: '8px' }} aria-hidden="true">
+                <i className="fa-solid fa-user-clock" />
+              </div>
+              <h3 className="simple-empty-title">Account Pending Verification</h3>
+              <p className="simple-empty-desc">
+                Our team is reviewing your rider details. As soon as you are verified, you will be able to go online and accept rides.
+              </p>
+              <div style={{ display: 'flex', gap: '8px', justifyContent: 'center', flexWrap: 'wrap', marginTop: '10px' }}>
+                <a href={getSupportTelLink()} className="btn-empty-refresh" style={{ textDecoration: 'none' }}>
+                  <i className="fa-solid fa-phone" aria-hidden="true" style={{ marginRight: '6px' }} />
+                  Call {getSupportPhone()}
+                </a>
+                <a
+                  href={getSupportWhatsAppLink(`Hello Meyourm Support, I just registered as a rider (${rider.fullName}, ${rider.phoneNumber}) and would like to complete verification.`)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-empty-refresh"
+                  style={{ textDecoration: 'none', background: '#16A34A', color: '#FFFFFF', borderColor: '#16A34A' }}
+                >
+                  <i className="fa-brands fa-whatsapp" aria-hidden="true" style={{ marginRight: '6px' }} />
+                  WhatsApp Support
+                </a>
+              </div>
             </div>
           ) : !isAvailable ? (
             <div className="simple-empty-state">
-              {walletBalance < 3 ? (
+              {walletBalance < MIN_RIDER_BALANCE ? (
                 <>
                   <h3 className="simple-empty-title" style={{ color: '#D97706' }}>
                     Account Balance is GH₵ {walletBalance.toFixed(2)} (Offline)
                   </h3>
                   <p className="simple-empty-desc">
-                    You have been automatically sent offline because your wallet balance is below GH₵ 3.00. Load your account via MoMo to go online and receive new rides.
+                    Your wallet is too low to receive rides. Top up via MoMo to go online.
                   </p>
                   <button
                     type="button"
@@ -1083,6 +1334,39 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
                   </span>
                 </div>
 
+                {(order.pickupArea || order.dropoffArea || order.fareAmount != null) && (
+                  <div className="rider-route-fare-banner">
+                    <div className="rider-route-info">
+                      <span className="rider-route-label">
+                        {order.serviceType === 'delivery' ? (
+                          <>
+                            <i className="fa-solid fa-box" aria-hidden="true" style={{ marginRight: '5px' }} />
+                            Parcel Route
+                          </>
+                        ) : (
+                          <>
+                            <i className="fa-solid fa-motorcycle" aria-hidden="true" style={{ marginRight: '5px' }} />
+                            Ride Route
+                          </>
+                        )}
+                      </span>
+                      <span className="rider-route-path">
+                        {order.pickupArea || order.pickupStation || 'Pickup'} → {order.dropoffArea || 'Destination'}
+                      </span>
+                    </div>
+                    {order.fareAmount != null && (
+                      <div className="rider-fare-stack">
+                        <div className="rider-fare-badge">
+                          GH₵ {Number(order.fareAmount).toFixed(2)}
+                        </div>
+                        <span className="rider-fee-note">
+                          Fee GH₵ {computeCommission(Number(order.fareAmount), commissionPercent, minCommission).toFixed(2)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {order.orderType === 'text' && order.orderDescription && (
                   <div className="order-message">{order.orderDescription}</div>
                 )}
@@ -1095,11 +1379,19 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
                       disabled={loadingAudioPath === order.voiceRecordingPath}
                       onClick={() => togglePlayAudio(order.voiceRecordingPath!)}
                     >
-                      {loadingAudioPath === order.voiceRecordingPath
-                        ? 'Loading audio...'
-                        : playingAudioPath === order.voiceRecordingPath
-                        ? '⏸️ Pause Voice Note'
-                        : '▶️ Play Voice Note'}
+                      {loadingAudioPath === order.voiceRecordingPath ? (
+                        'Loading audio...'
+                      ) : playingAudioPath === order.voiceRecordingPath ? (
+                        <>
+                          <i className="fa-solid fa-pause" aria-hidden="true" style={{ marginRight: '6px' }} />
+                          Pause Voice Note
+                        </>
+                      ) : (
+                        <>
+                          <i className="fa-solid fa-play" aria-hidden="true" style={{ marginRight: '6px' }} />
+                          Play Voice Note
+                        </>
+                      )}
                     </button>
                   </div>
                 )}
@@ -1118,20 +1410,35 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
                     }}
                   >
                     <div style={{ fontWeight: 700, fontSize: '0.74rem', marginBottom: 2 }}>
-                      💬 Customer Comment
+                      <i className="fa-solid fa-comment-dots" aria-hidden="true" style={{ marginRight: '5px' }} />
+                      Customer Comment
                     </div>
                     <div style={{ whiteSpace: 'pre-wrap' }}>{order.customerComment}</div>
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  disabled={processingOrderId === order.id}
-                  onClick={() => handleAcceptOrder(order.id)}
-                  className="btn-accept-ride"
-                >
-                  {processingOrderId === order.id ? 'Accepting...' : 'Accept Order'}
-                </button>
+                <div className="rider-ticket-actions">
+                  <button
+                    type="button"
+                    disabled={processingOrderId === order.id}
+                    onClick={() => handleRejectOrder(order.id, order.orderReference)}
+                    className="btn-reject-ride"
+                  >
+                    Reject
+                  </button>
+                  <button
+                    type="button"
+                    disabled={processingOrderId === order.id}
+                    onClick={() => handleAcceptOrder(order.id)}
+                    className="btn-accept-ride"
+                  >
+                    {processingOrderId === order.id
+                      ? 'Working...'
+                      : order.fareAmount != null
+                      ? `Accept • GH₵ ${Number(order.fareAmount).toFixed(2)}`
+                      : 'Accept Order'}
+                  </button>
+                </div>
               </div>
             ))
           )}
@@ -1163,6 +1470,34 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
                   <span className="active-tag">Active</span>
                 </div>
 
+                {(order.pickupArea || order.dropoffArea || order.fareAmount != null) && (
+                  <div className="rider-route-fare-banner">
+                    <div className="rider-route-info">
+                      <span className="rider-route-label">
+                        {order.serviceType === 'delivery' ? (
+                          <>
+                            <i className="fa-solid fa-box" aria-hidden="true" style={{ marginRight: '5px' }} />
+                            Parcel Route
+                          </>
+                        ) : (
+                          <>
+                            <i className="fa-solid fa-motorcycle" aria-hidden="true" style={{ marginRight: '5px' }} />
+                            Ride Route
+                          </>
+                        )}
+                      </span>
+                      <span className="rider-route-path">
+                        {order.pickupArea || 'Pickup'} → {order.dropoffArea || 'Destination'}
+                      </span>
+                    </div>
+                    {order.fareAmount != null && (
+                      <div className="rider-fare-badge">
+                        GH₵ {Number(order.fareAmount).toFixed(2)}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 {/* Customer Contact */}
                 <div className="customer-contact-box">
                   <div>
@@ -1170,6 +1505,7 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
                     <div className="customer-phone-text">{order.customerPhone}</div>
                   </div>
                   <a href={`tel:${order.customerPhone}`} className="btn-call-direct">
+                    <i className="fa-solid fa-phone" aria-hidden="true" style={{ marginRight: '6px' }} />
                     Call Customer
                   </a>
                 </div>
@@ -1187,11 +1523,19 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
                       disabled={loadingAudioPath === order.voiceRecordingPath}
                       onClick={() => togglePlayAudio(order.voiceRecordingPath!)}
                     >
-                      {loadingAudioPath === order.voiceRecordingPath
-                        ? 'Loading audio...'
-                        : playingAudioPath === order.voiceRecordingPath
-                        ? '⏸️ Pause Voice Note'
-                        : '▶️ Play Voice Note'}
+                      {loadingAudioPath === order.voiceRecordingPath ? (
+                        'Loading audio...'
+                      ) : playingAudioPath === order.voiceRecordingPath ? (
+                        <>
+                          <i className="fa-solid fa-pause" aria-hidden="true" style={{ marginRight: '6px' }} />
+                          Pause Voice Note
+                        </>
+                      ) : (
+                        <>
+                          <i className="fa-solid fa-play" aria-hidden="true" style={{ marginRight: '6px' }} />
+                          Play Voice Note
+                        </>
+                      )}
                     </button>
                   </div>
                 )}
@@ -1210,7 +1554,8 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
                     }}
                   >
                     <div style={{ fontWeight: 700, fontSize: '0.74rem', marginBottom: 2 }}>
-                      💬 Customer Comment
+                      <i className="fa-solid fa-comment-dots" aria-hidden="true" style={{ marginRight: '5px' }} />
+                      Customer Comment
                     </div>
                     <div style={{ whiteSpace: 'pre-wrap' }}>{order.customerComment}</div>
                   </div>
@@ -1315,7 +1660,7 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
                 onClick={() => setWalletModalOpen(false)}
                 aria-label="Close wallet"
               >
-                ✕
+                <i className="fa-solid fa-xmark" aria-hidden="true" />
               </button>
             </div>
 
@@ -1325,12 +1670,30 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
                 <div className="wallet-summary-value">GH₵ {walletBalance.toFixed(2)}</div>
               </div>
               <div className="wallet-summary-right">
-                <span className="wallet-fee-tag">GH₵ 3.00 / ride</span>
+                <span className="wallet-fee-tag">{commissionPercent}% per ride (min GH₵ {minCommission.toFixed(2)})</span>
                 {freeRidesRemaining > 0 && (
                   <span className="wallet-free-pill">{freeRidesRemaining} free left</span>
                 )}
               </div>
             </div>
+
+            {freeRidesRemaining > 0 && (
+              <div
+                style={{
+                  fontSize: '0.8rem',
+                  color: '#065F46',
+                  background: '#ECFDF5',
+                  border: '1px solid #A7F3D0',
+                  borderRadius: 10,
+                  padding: '9px 12px',
+                  marginBottom: '12px',
+                  lineHeight: 1.4
+                }}
+              >
+                <i className="fa-solid fa-gift" aria-hidden="true" style={{ marginRight: '6px' }} />
+                <strong>{freeRidesRemaining} Free {freeRidesRemaining === 1 ? 'Ride' : 'Rides'} Included:</strong> You can complete your free rides and collect your earnings first before topping up.
+              </div>
+            )}
 
             <div className="momo-receiver-card">
               <div className="momo-receiver-top">
@@ -1413,16 +1776,21 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
 
               <div
                 style={{
-                  fontSize: '0.73rem',
-                  color: '#92400E',
-                  background: '#FFFBEB',
-                  border: '1px solid #FDE68A',
+                  fontSize: '0.76rem',
+                  color: '#1E3A8A',
+                  background: '#EFF6FF',
+                  border: '1px solid #BFDBFE',
                   borderRadius: 8,
-                  padding: '7px 10px',
-                  lineHeight: 1.35
+                  padding: '8px 10px',
+                  lineHeight: 1.4
                 }}
               >
-                🛡️ <strong>Anti-Fraud Verification:</strong> Only the exact amount received on our MoMo SMS receipt for your Transaction ID will be credited.
+                <i className="fa-solid fa-circle-check" aria-hidden="true" style={{ marginRight: '6px', color: '#063A9B' }} />
+                <strong>Fast Confirmation:</strong> Your wallet is credited as soon as we confirm your MoMo SMS receipt (usually within 5 minutes). Need help? Call{' '}
+                <a href={getSupportTelLink()} style={{ color: '#063A9B', fontWeight: 700, textDecoration: 'underline' }}>
+                  {getSupportPhone()}
+                </a>
+                .
               </div>
 
               <button
@@ -1532,6 +1900,103 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
                 disabled={submittingRefund}
               >
                 {submittingRefund ? 'Submitting...' : 'Submit Request'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Change Password Modal */}
+      {changePwdOpen && (
+        <div
+          className="station-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Change Password"
+          onClick={() => !savingPwd && setChangePwdOpen(false)}
+        >
+          <form
+            onSubmit={handleSubmitChangePassword}
+            className="station-modal-card"
+            onClick={(e) => e.stopPropagation()}
+            noValidate
+          >
+            <h3 className="station-modal-title">Change Password</h3>
+            <p className="station-modal-sub">
+              Update your rider sign-in password anytime.
+            </p>
+
+            {pwdError && (
+              <div
+                role="alert"
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  background: '#FEF2F2',
+                  border: '1px solid #FECACA',
+                  color: '#B91C1C',
+                  fontSize: '0.82rem',
+                  marginBottom: 10
+                }}
+              >
+                {pwdError}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 14 }}>
+              <input
+                type="password"
+                autoComplete="current-password"
+                placeholder="Current password"
+                value={currentPwd}
+                onChange={(e) => {
+                  setCurrentPwd(e.target.value);
+                  if (pwdError) setPwdError(null);
+                }}
+                className="station-modal-select"
+                aria-label="Current password"
+              />
+              <input
+                type="password"
+                autoComplete="new-password"
+                placeholder="New password (min 6 characters)"
+                value={nextPwd}
+                onChange={(e) => {
+                  setNextPwd(e.target.value);
+                  if (pwdError) setPwdError(null);
+                }}
+                className="station-modal-select"
+                aria-label="New password"
+              />
+              <input
+                type="password"
+                autoComplete="new-password"
+                placeholder="Confirm new password"
+                value={confirmNextPwd}
+                onChange={(e) => {
+                  setConfirmNextPwd(e.target.value);
+                  if (pwdError) setPwdError(null);
+                }}
+                className="station-modal-select"
+                aria-label="Confirm new password"
+              />
+            </div>
+
+            <div className="station-modal-actions">
+              <button
+                type="button"
+                className="btn-station-cancel"
+                onClick={() => setChangePwdOpen(false)}
+                disabled={savingPwd}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn-station-save"
+                disabled={savingPwd}
+              >
+                {savingPwd ? 'Saving...' : 'Update Password'}
               </button>
             </div>
           </form>

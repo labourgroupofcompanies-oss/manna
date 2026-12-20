@@ -97,11 +97,11 @@ export const LivePhotoGuide: React.FC<LivePhotoGuideProps> = ({
         friendlyMsg = 'No camera was found on this device. Upload a clear headshot photo below.';
       } else if (errName === 'NotReadableError' || errName === 'TrackStartError') {
         friendlyMsg = 'Your camera is currently in use by another app. Close it and tap Try Again, or upload a photo below.';
+      } else if (err instanceof Error && err.message.startsWith('Live camera')) {
+        friendlyMsg = err.message;
       } else {
         friendlyMsg =
-          err instanceof Error
-            ? err.message
-            : 'Could not open the live camera. Allow camera access or upload a photo below.';
+          'We could not open your camera right now. Please allow camera access or upload a photo below.';
       }
 
       setCameraError(friendlyMsg);
@@ -149,17 +149,17 @@ export const LivePhotoGuide: React.FC<LivePhotoGuideProps> = ({
         if (avg < 55) {
           setLighting({
             state: 'dark',
-            text: '⚠️ Too dark — move to a brighter spot'
+            text: 'Too dark — move to a brighter spot'
           });
         } else if (avg > 215) {
           setLighting({
             state: 'bright',
-            text: '⚠️ Strong glare / backlighting detected'
+            text: 'Strong glare / backlighting detected'
           });
         } else {
           setLighting({
             state: 'good',
-            text: '✓ Good lighting — Face centered'
+            text: 'Good lighting — Face centered'
           });
         }
       } catch {
@@ -271,10 +271,7 @@ export const LivePhotoGuide: React.FC<LivePhotoGuideProps> = ({
             onClick={onClose}
             aria-label="Close photo guide"
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
+            <i className="fa-solid fa-xmark" aria-hidden="true" />
           </button>
         </div>
 
@@ -282,11 +279,7 @@ export const LivePhotoGuide: React.FC<LivePhotoGuideProps> = ({
         <div className="camera-viewport-wrap">
           {cameraError ? (
             <div className="camera-error-wrap">
-              <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#DC2626" strokeWidth="2">
-                <circle cx="12" cy="12" r="10" />
-                <line x1="12" y1="8" x2="12" y2="12" />
-                <line x1="12" y1="16" x2="12.01" y2="16" />
-              </svg>
+              <i className="fa-solid fa-circle-exclamation" aria-hidden="true" style={{ fontSize: '2.1rem', color: '#DC2626' }} />
               <h4 className="camera-error-title">Camera Unavailable</h4>
               <p className="camera-error-desc">{cameraError}</p>
               <div className="camera-error-actions">
@@ -298,10 +291,7 @@ export const LivePhotoGuide: React.FC<LivePhotoGuideProps> = ({
                   Try Again
                 </button>
                 <label className="btn-fallback-camera">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-                    <circle cx="12" cy="13" r="4" />
-                  </svg>
+                  <i className="fa-solid fa-camera" aria-hidden="true" />
                   <span>Device Camera</span>
                   <input
                     type="file"
@@ -312,11 +302,7 @@ export const LivePhotoGuide: React.FC<LivePhotoGuideProps> = ({
                   />
                 </label>
                 <label className="btn-upload-gallery">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                    <polyline points="17 8 12 3 7 8" />
-                    <line x1="12" y1="3" x2="12" y2="15" />
-                  </svg>
+                  <i className="fa-solid fa-upload" aria-hidden="true" />
                   <span>Upload Photo from Device</span>
                   <input
                     type="file"
@@ -341,6 +327,11 @@ export const LivePhotoGuide: React.FC<LivePhotoGuideProps> = ({
 
               {/* Dynamic Lighting Feedback */}
               <div className={`lighting-badge ${lighting.state}`}>
+                <i
+                  className={`fa-solid ${lighting.state === 'good' ? 'fa-circle-check' : 'fa-circle-exclamation'}`}
+                  aria-hidden="true"
+                  style={{ marginRight: '6px' }}
+                />
                 {lighting.text}
               </div>
 
@@ -372,9 +363,7 @@ export const LivePhotoGuide: React.FC<LivePhotoGuideProps> = ({
             /* Review Mode */
             <div className="live-photo-actions">
               <div className="checklist-item" style={{ color: '#166534', fontWeight: 600 }}>
-                <svg className="checklist-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#16A34A" strokeWidth="2.5">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
+                <i className="fa-solid fa-circle-check checklist-icon" aria-hidden="true" style={{ color: '#16A34A' }} />
                 <span>Live photo captured! Verify your face is clear and well-lit.</span>
               </div>
               <div className="review-actions-row">
@@ -383,10 +372,7 @@ export const LivePhotoGuide: React.FC<LivePhotoGuideProps> = ({
                   className="btn-retake"
                   onClick={handleRetake}
                 >
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <polyline points="1 4 1 10 7 10" />
-                    <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10" />
-                  </svg>
+                  <i className="fa-solid fa-rotate-left" aria-hidden="true" />
                   Retake Photo
                 </button>
                 <button
@@ -395,9 +381,7 @@ export const LivePhotoGuide: React.FC<LivePhotoGuideProps> = ({
                   onClick={handleConfirmPhoto}
                   disabled={isProcessing}
                 >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                    <polyline points="20 6 9 17 4 12" />
-                  </svg>
+                  <i className="fa-solid fa-check" aria-hidden="true" />
                   {isProcessing ? 'Saving...' : 'Use This Photo'}
                 </button>
               </div>
@@ -408,33 +392,19 @@ export const LivePhotoGuide: React.FC<LivePhotoGuideProps> = ({
               {/* Guidance Checklist */}
               <div className="guide-checklist">
                 <div className="checklist-item">
-                  <svg className="checklist-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <circle cx="12" cy="12" r="10" />
-                    <circle cx="12" cy="10" r="3" />
-                    <path d="M7 20.662V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.662" />
-                  </svg>
+                  <i className="fa-solid fa-circle-user checklist-icon" aria-hidden="true" />
                   <span>Center face in oval</span>
                 </div>
                 <div className="checklist-item">
-                  <svg className="checklist-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <circle cx="12" cy="12" r="5" />
-                    <line x1="12" y1="1" x2="12" y2="3" />
-                    <line x1="12" y1="21" x2="12" y2="23" />
-                  </svg>
+                  <i className="fa-solid fa-sun checklist-icon" aria-hidden="true" />
                   <span>Facing bright light</span>
                 </div>
                 <div className="checklist-item">
-                  <svg className="checklist-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                    <circle cx="12" cy="12" r="3" />
-                  </svg>
+                  <i className="fa-solid fa-eye checklist-icon" aria-hidden="true" />
                   <span>Eyes open & clear</span>
                 </div>
                 <div className="checklist-item">
-                  <svg className="checklist-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <line x1="18" y1="6" x2="6" y2="18" />
-                    <line x1="6" y1="6" x2="18" y2="18" />
-                  </svg>
+                  <i className="fa-solid fa-ban checklist-icon" aria-hidden="true" />
                   <span>No sunglasses / cap</span>
                 </div>
               </div>
@@ -446,10 +416,7 @@ export const LivePhotoGuide: React.FC<LivePhotoGuideProps> = ({
                   onClick={handleInitiateCapture}
                   disabled={!cameraActive || countdown !== null}
                 >
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-                    <circle cx="12" cy="13" r="4" />
-                  </svg>
+                  <i className="fa-solid fa-camera" aria-hidden="true" />
                   <span>{countdown !== null ? 'Taking Photo...' : 'Take Live Photo'}</span>
                 </button>
 

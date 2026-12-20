@@ -3,6 +3,7 @@ import { useRouter, Link } from '../router';
 import { adminService, pushNotificationService } from '../services';
 import type { AdminUser, PushNotificationRecord } from '../types';
 import './AdminLayout.css';
+import './AdminDarkText.css';
 
 interface AdminLayoutProps {
   children: React.ReactNode;
@@ -16,6 +17,30 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    if (typeof window === 'undefined' || !window.localStorage) return 'light';
+    try {
+      const saved = window.localStorage.getItem('meyourm_admin_theme');
+      if (saved === 'dark' || saved === 'light') return saved;
+    } catch {
+      // ignore
+    }
+    return 'light';
+  });
+
+  const handleToggleTheme = () => {
+    setTheme((prev) => {
+      const next = prev === 'light' ? 'dark' : 'light';
+      try {
+        if (typeof window !== 'undefined' && window.localStorage) {
+          window.localStorage.setItem('meyourm_admin_theme', next);
+        }
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   // Push notifications state
   const [notifDropdownOpen, setNotifDropdownOpen] = useState(false);
@@ -82,12 +107,13 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
   // 8 required navigation sections with Font Awesome icons
   const navItems = [
     { path: '/portal/dashboard', alias: '/portal', label: 'Dashboard', icon: 'fa-solid fa-gauge-high' },
-    { path: '/portal/trips', alias: '/portal/orders', label: 'Trips & Analytics', icon: 'fa-solid fa-route' },
+    { path: '/portal/trips', alias: '/portal/orders', label: 'Trips', icon: 'fa-solid fa-route' },
+    { path: '/portal/pricing', label: 'Pricing', icon: 'fa-solid fa-tags' },
     { path: '/portal/riders', label: 'Riders', icon: 'fa-solid fa-motorcycle' },
-    { path: '/portal/verification', label: 'Rider Verification', icon: 'fa-solid fa-shield-halved' },
+    { path: '/portal/verification', label: 'Verification', icon: 'fa-solid fa-shield-halved' },
     { path: '/portal/customers', label: 'Customers', icon: 'fa-solid fa-users' },
-    { path: '/portal/disputes', label: 'Disputes & Complaints', icon: 'fa-solid fa-scale-balanced' },
-    { path: '/portal/metrics', label: 'System Metrics', icon: 'fa-solid fa-chart-line' },
+    { path: '/portal/disputes', label: 'Disputes', icon: 'fa-solid fa-scale-balanced' },
+    { path: '/portal/metrics', label: 'System', icon: 'fa-solid fa-chart-line' },
     { path: '/portal/settings', label: 'Settings', icon: 'fa-solid fa-gear' }
   ];
 
@@ -101,10 +127,11 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
 
   // The remaining 4 secondary tabs shown in the "More" drawer
   const mobileSecondaryTabs = [
-    { path: '/portal/customers', label: 'Customers', icon: 'fa-solid fa-users', desc: 'Registered passenger phone directory' },
-    { path: '/portal/disputes', label: 'Disputes & Complaints', icon: 'fa-solid fa-scale-balanced', desc: 'Triage rider & customer issues' },
-    { path: '/portal/metrics', label: 'System Metrics', icon: 'fa-solid fa-chart-line', desc: 'Real infrastructure health & audit log' },
-    { path: '/portal/settings', label: 'Settings', icon: 'fa-solid fa-gear', desc: 'Access control & security audit' }
+    { path: '/portal/pricing', label: 'Pricing', icon: 'fa-solid fa-tags', desc: 'Areas and fares' },
+    { path: '/portal/customers', label: 'Customers', icon: 'fa-solid fa-users', desc: 'Customer numbers' },
+    { path: '/portal/disputes', label: 'Disputes', icon: 'fa-solid fa-scale-balanced', desc: 'Complaints' },
+    { path: '/portal/metrics', label: 'System', icon: 'fa-solid fa-chart-line', desc: 'Health and logs' },
+    { path: '/portal/settings', label: 'Settings', icon: 'fa-solid fa-gear', desc: 'Account and alerts' }
   ];
 
   const isNavActive = (itemPath: string, alias?: string) => {
@@ -117,7 +144,10 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
   const isMoreActive = mobileSecondaryTabs.some((tab) => isNavActive(tab.path));
 
   return (
-    <div className={`admin-layout-root ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
+    <div
+      className={`admin-layout-root ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}
+      data-admin-theme={theme}
+    >
       {/* Mobile Backdrop for full sidebar or More drawer */}
       {(mobileMenuOpen || mobileMoreOpen) && (
         <div
@@ -194,7 +224,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
             </div>
             {!sidebarCollapsed && (
               <div className="admin-user-role">
-                {adminUser.role === 'super_admin' ? 'Owner / Super Admin' : 'Administrator'}
+                Admin
               </div>
             )}
           </div>
@@ -231,9 +261,22 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
           </div>
 
           <div className="admin-topbar-right">
+            <button
+              type="button"
+              className="admin-theme-toggle"
+              onClick={handleToggleTheme}
+              title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+              aria-label={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            >
+              <i className={`fa-solid ${theme === 'dark' ? 'fa-sun' : 'fa-moon'}`} />
+              <span className="admin-theme-toggle-label">
+                {theme === 'dark' ? 'Light' : 'Dark'}
+              </span>
+            </button>
+
             <div className="admin-live-indicator" title="System operational in real-time">
               <span className="admin-pulse-dot" />
-              <span className="admin-live-text">Live System</span>
+              <span className="admin-live-text">Live</span>
             </div>
 
             {/* Notification Bell */}
@@ -268,7 +311,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
               {notifDropdownOpen && (
                 <div className="admin-notif-dropdown">
                   <div className="admin-notif-header">
-                    <strong>Notification Records ({recentNotifs.length})</strong>
+                    <strong>Notifications</strong>
                     <button
                       type="button"
                       className="admin-notif-enable-btn"
@@ -279,7 +322,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
                   </div>
                   <div className="admin-notif-list">
                     {recentNotifs.length === 0 ? (
-                      <div className="admin-notif-empty">No recent notifications</div>
+                      <div className="admin-notif-empty">Nothing new</div>
                     ) : (
                       recentNotifs.slice(0, 8).map((n) => {
                         const isDeposit =
@@ -288,17 +331,26 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
                           n.title.toLowerCase().includes('deposit') ||
                           n.body.toLowerCase().includes('txid') ||
                           n.body.toLowerCase().includes('payment id');
+                        const isDelivered = n.data?.type === 'order_completed_admin';
+                        const isOrderAlert =
+                          n.data?.type === 'new_order_admin' ||
+                          n.data?.type === 'order_accepted_admin' ||
+                          isDelivered;
                         const targetUrl =
                           (n.data && typeof n.data.click_action === 'string' && n.data.click_action) ||
-                          (isDeposit ? '/portal/riders' : '/portal/dashboard');
+                          (isDeposit ? '/portal/riders' : isOrderAlert ? '/portal/trips' : '/portal/dashboard');
                         return (
                           <div
                             key={n.id}
                             className="admin-notif-item"
                             style={{
                               cursor: 'pointer',
-                              borderLeft: isDeposit ? '3px solid #D97706' : '3px solid var(--color-primary)',
-                              backgroundColor: isDeposit ? '#FFFBEB' : undefined
+                              borderLeft: isDeposit
+                                ? '3px solid #D97706'
+                                : isDelivered
+                                ? '3px solid #059669'
+                                : '3px solid var(--color-primary)',
+                              backgroundColor: isDeposit ? '#FFFBEB' : isDelivered ? '#ECFDF5' : undefined
                             }}
                             onClick={() => {
                               setNotifDropdownOpen(false);
@@ -418,7 +470,7 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
               <div className="admin-more-user-meta">
                 <div className="admin-more-user-email">{adminUser.email}</div>
                 <div className="admin-more-user-role">
-                  {adminUser.role === 'super_admin' ? 'Owner / Super Admin' : 'Administrator'}
+                  Admin
                 </div>
               </div>
             </div>

@@ -5,4 +5,5 @@ export * from './rider';
 export * from './storage';
 export * from './admin/adminService';
 export * from './firebase';
+export * from './pricing/pricingService';
 

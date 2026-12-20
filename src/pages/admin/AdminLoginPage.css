@@ -166,6 +166,32 @@
   transition: background 0.15s ease;
 }
 
+.admin-forgot-link {
+  align-self: flex-end;
+  margin-top: 2px;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--color-primary, #063A9B);
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.admin-forgot-link:hover {
+  text-decoration: underline;
+}
+
+.admin-login-info {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background-color: #EFF6FF;
+  border: 1px solid #BFDBFE;
+  color: #1E3A8A;
+  font-size: 0.86rem;
+  line-height: 1.5;
+}
+
 .admin-password-toggle:hover {
   background: #F1F5F9;
 }
@@ -239,12 +265,27 @@
 }
 
 @media (max-width: 480px) {
+  .admin-login-shell {
+    padding: 12px;
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+
   .admin-login-card {
-    padding: 24px 20px;
+    padding: 24px 18px;
     border-radius: 16px;
   }
 
   .admin-login-title {
-    font-size: 1.35rem;
+    font-size: 1.3rem;
+  }
+
+  .admin-login-links {
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 6px;
+  }
+
+  .admin-login-form button[type='submit'] {
+    min-height: 46px;
   }
 }

@@ -1597,3 +1597,103 @@
   border-radius: 999px;
   flex-shrink: 0;
 }
+
+
+/* ==========================================================================
+   Area Route & Fare Banner + Accept/Reject Action Row
+   ========================================================================== */
+.rider-route-fare-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: #EFF6FF;
+  border: 1px solid #BFDBFE;
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+
+.rider-route-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.rider-route-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: #1D4ED8;
+}
+
+.rider-route-path {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #101B3D;
+  word-break: break-word;
+}
+
+.rider-fare-badge {
+  background: #063A9B;
+  color: #FFC107;
+  font-size: 0.98rem;
+  font-weight: 800;
+  padding: 6px 11px;
+  border-radius: 10px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.rider-ticket-actions {
+  display: flex;
+  align-items: stretch;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.rider-ticket-actions .btn-accept-ride {
+  flex: 1;
+  margin-top: 0;
+}
+
+.btn-reject-ride {
+  min-width: 92px;
+  min-height: 46px;
+  padding: 0 16px;
+  border-radius: 12px;
+  border: 1.5px solid #FECACA;
+  background-color: #FEF2F2;
+  color: #DC2626;
+  font-size: 0.92rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.btn-reject-ride:hover:not(:disabled) {
+  background-color: #FEE2E2;
+  border-color: #FCA5A5;
+}
+
+.btn-reject-ride:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+
+/* Fare + rider commission note */
+.rider-fare-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.rider-fee-note {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #64748B;
+}

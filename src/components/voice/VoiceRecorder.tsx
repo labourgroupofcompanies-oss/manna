@@ -45,7 +45,9 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
       {/* Unsupported browser or insecure context warning */}
       {!isSupported && (
         <div className="voice-alert voice-alert-warning" role="alert">
-          <span className="voice-alert-icon">⚠️</span>
+          <span className="voice-alert-icon" aria-hidden="true">
+            <i className="fa-solid fa-circle-exclamation" />
+          </span>
           <div>
             <strong>
               {isInsecureContext ? 'HTTPS required' : 'Not supported'}
@@ -71,7 +73,9 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
       {/* Permission or capture error warning */}
       {error && (
         <div className="voice-alert voice-alert-error" role="alert">
-          <span className="voice-alert-icon">⚠️</span>
+          <span className="voice-alert-icon" aria-hidden="true">
+            <i className="fa-solid fa-circle-exclamation" />
+          </span>
           <div className="voice-alert-content">
             <strong>Microphone Issue</strong>
             <p>{error}</p>
@@ -111,22 +115,8 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
             aria-label="Tap to record voice request"
             disabled={!isSupported}
           >
-            <div className="mic-icon-wrapper">
-              <svg
-                width="30"
-                height="30"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                <line x1="12" y1="19" x2="12" y2="23" />
-                <line x1="8" y1="23" x2="16" y2="23" />
-              </svg>
+            <div className="mic-icon-wrapper" aria-hidden="true">
+              <i className="fa-solid fa-microphone" style={{ fontSize: '1.65rem' }} />
             </div>
             <span className="mic-label">Tap to Record</span>
           </button>
@@ -194,7 +184,9 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
         <div className="voice-playback-box">
           <div className="playback-header">
             <div className="playback-badge">
-              <span className="playback-check-icon">✓</span>
+              <span className="playback-check-icon" aria-hidden="true">
+                <i className="fa-solid fa-check" />
+              </span>
               <span>Voice Note Ready</span>
             </div>
             <span className="playback-duration">
@@ -215,7 +207,10 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
 
           {isShortRecording ? (
             <div className="voice-short-warning" role="status">
-              <span>⚠️ Short recording ({recordingDuration}s) — play back to check it is clear.</span>
+              <span>
+                <i className="fa-solid fa-circle-info" aria-hidden="true" style={{ marginRight: '6px' }} />
+                Short recording ({recordingDuration}s) — play back to check it is clear.
+              </span>
             </div>
           ) : (
             <div className="voice-ready-info">
@@ -233,7 +228,10 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
               onClick={deleteRecording}
               aria-label="Delete voice note"
             >
-              <span>Delete</span>
+              <span>
+                <i className="fa-solid fa-trash-can" aria-hidden="true" style={{ marginRight: '6px' }} />
+                Delete
+              </span>
             </button>
 
             <button
@@ -245,7 +243,10 @@ export const VoiceRecorder: React.FC<VoiceRecorderProps> = ({
               }}
               aria-label="Re-record audio note"
             >
-              <span>Re-record</span>
+              <span>
+                <i className="fa-solid fa-rotate-right" aria-hidden="true" style={{ marginRight: '6px' }} />
+                Re-record
+              </span>
             </button>
           </div>
         </div>

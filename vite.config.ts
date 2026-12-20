@@ -9,6 +9,33 @@ export default defineConfig({
     port: 5173,
     allowedHosts: true
   },
+  optimizeDeps: {
+    include: ['react', 'react-dom', '@supabase/supabase-js']
+  },
+  build: {
+    target: 'es2020',
+    cssCodeSplit: true,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (id.includes('react-dom') || id.includes('/react/')) {
+              return 'react-vendor';
+            }
+            if (id.includes('@supabase')) {
+              return 'supabase-vendor';
+            }
+            if (id.includes('firebase')) {
+              return 'firebase-vendor';
+            }
+            if (id.includes('tus-js-client')) {
+              return 'tus-vendor';
+            }
+          }
+        }
+      }
+    }
+  },
   plugins: [
     react(),
     VitePWA({
@@ -16,22 +43,24 @@ export default defineConfig({
       includeAssets: [
         'favicon.png',
         'apple-touch-icon.png',
-        'meyourm-mark.png',
-        'meyourm-logo.png',
         'meyourm-wordmark-white.png',
-        'manna-mark.png',
-        'manna-logo.png',
-        'icons/*.png'
+        'hero-rider-bg.jpg',
+        'icons/icon-192x192.png',
+        'icons/icon-512x512.png'
       ],
       manifest: {
+        id: '/',
         name: 'Meyourm — Okada Booking',
         short_name: 'Meyourm',
         description: 'Fast, easy, reliable motorcycle (Okada) booking platform for Ghana',
         theme_color: '#063A9B',
         background_color: '#F5F8FF',
         display: 'standalone',
+        display_override: ['standalone', 'minimal-ui'],
         orientation: 'portrait',
+        scope: '/',
         start_url: '/',
+        categories: ['transportation', 'travel'],
         icons: [
           {
             src: '/icons/icon-192x192.png',
@@ -40,16 +69,91 @@ export default defineConfig({
             purpose: 'any'
           },
           {
+            src: '/icons/icon-192x192.png',
+            sizes: '192x192',
+            type: 'image/png',
+            purpose: 'maskable'
+          },
+          {
             src: '/icons/icon-512x512.png',
             sizes: '512x512',
             type: 'image/png',
-            purpose: 'any maskable'
+            purpose: 'any'
+          },
+          {
+            src: '/icons/icon-512x512.png',
+            sizes: '512x512',
+            type: 'image/png',
+            purpose: 'maskable'
+          }
+        ],
+        shortcuts: [
+          {
+            name: 'Book a Ride',
+            short_name: 'Book',
+            url: '/',
+            icons: [{ src: '/icons/icon-192x192.png', sizes: '192x192', type: 'image/png' }]
+          },
+          {
+            name: 'Rider Portal',
+            short_name: 'Rider',
+            url: '/rider',
+            icons: [{ src: '/icons/icon-192x192.png', sizes: '192x192', type: 'image/png' }]
+          },
+          {
+            name: 'Admin Portal',
+            short_name: 'Admin',
+            url: '/portal',
+            icons: [{ src: '/icons/icon-192x192.png', sizes: '192x192', type: 'image/png' }]
           }
         ]
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
-        importScripts: ['/firebase-messaging-sw.js']
+        globPatterns: ['**/*.{js,css,html,ico}'],
+        navigateFallback: '/index.html',
+        navigateFallbackDenylist: [/^\/api\//],
+        importScripts: ['/firebase-messaging-sw.js'],
+        runtimeCaching: [
+          {
+            urlPattern: /^https:\/\/fonts\.(googleapis|gstatic)\.com\/.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'google-fonts-cache',
+              expiration: {
+                maxEntries: 20,
+                maxAgeSeconds: 60 * 60 * 24 * 365
+              },
+              cacheableResponse: {
+                statuses: [0, 200]
+              }
+            }
+          },
+          {
+            urlPattern: /^https:\/\/cdnjs\.cloudflare\.com\/.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'cdn-assets-cache',
+              expiration: {
+                maxEntries: 20,
+                maxAgeSeconds: 60 * 60 * 24 * 30
+              },
+              cacheableResponse: {
+                statuses: [0, 200]
+              }
+            }
+          },
+          {
+            urlPattern: /\.(?:png|jpg|jpeg|svg|webp)$/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'local-images-cache',
+              expiration: {
+                maxEntries: 40,
+                maxAgeSeconds: 60 * 60 * 24 * 30
+              }
+            }
+          }
+        ]
       }
     })
   ]

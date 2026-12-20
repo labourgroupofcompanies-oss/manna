@@ -167,19 +167,18 @@ export async function validateAudioFile(
       durationSeconds: 0,
       sizeBytes,
       mimeType,
-      error: 'Audio recording is empty. Please record your message again.'
+      error: 'Your voice note appears to be empty. Please try recording it again.'
     };
   }
 
   if (sizeBytes > maxSizeBytes) {
-    const sizeMb = (sizeBytes / (1024 * 1024)).toFixed(1);
     const maxMb = (maxSizeBytes / (1024 * 1024)).toFixed(0);
     return {
       isValid: false,
       durationSeconds: 0,
       sizeBytes,
       mimeType,
-      error: `Voice note size (${sizeMb} MB) exceeds the ${maxMb} MB maximum limit.`
+      error: `Your voice note is a bit too large (limit is ${maxMb} MB). Please record a shorter message.`
     };
   }
 
@@ -196,7 +195,7 @@ export async function validateAudioFile(
       durationSeconds: 0,
       sizeBytes,
       mimeType,
-      error: `Unsupported audio format "${mimeType}". Supported formats: WebM, MP4, OGG, AAC, MP3, WAV.`
+      error: 'This audio format is not supported. Please record again or type your request instead.'
     };
   }
 
@@ -208,7 +207,7 @@ export async function validateAudioFile(
       durationSeconds,
       sizeBytes,
       mimeType,
-      error: `Voice note duration (${durationSeconds}s) exceeds the maximum allowed limit of ${maxDurationSeconds} seconds.`
+      error: `Your voice note is a little too long. Please keep it under ${maxDurationSeconds} seconds.`
     };
   }
 

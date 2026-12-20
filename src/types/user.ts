@@ -79,6 +79,7 @@ export interface RiderWithStats {
   profilePhotoPath?: string | null;
   profilePhotoUrl?: string | null;
   isAvailable: boolean;
+  canDeliverParcels?: boolean;
   verificationStatus: RiderVerificationStatus;
   verificationSubmittedAt?: string | null;
   verifiedAt?: string | null;

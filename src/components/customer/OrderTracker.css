@@ -1209,3 +1209,42 @@
   padding: 2px 8px;
   border-radius: 999px;
 }
+
+
+/* Route & Fare Strip inside OrderTracker */
+.tracker-fare-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  background: #EFF6FF;
+  border: 1px solid #BFDBFE;
+  border-radius: 10px;
+  padding: 6px 12px;
+}
+
+.tracker-fare-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: #1D4ED8;
+}
+
+.tracker-fare-value {
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: #063A9B;
+}
+
+.tracker-route-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #F8FAFF;
+  border: 1px solid #E2E8F0;
+  border-radius: 10px;
+  padding: 9px 12px;
+  margin-top: 10px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: #101B3D;
+}

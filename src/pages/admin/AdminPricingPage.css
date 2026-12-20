@@ -1,0 +1,731 @@
+/* ==========================================================================
+   Meyourm Admin — Areas & Route Pricing (Clean, Human-Crafted UI)
+   ========================================================================== */
+
+.pricing-page {
+  max-width: 1040px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* Top Header + Segmented Switcher */
+.pricing-top-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.pricing-heading-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pricing-page-title {
+  margin: 0;
+  font-size: 1.45rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #0F172A;
+}
+
+.pricing-page-subtitle {
+  margin: 0;
+  font-size: 0.9rem;
+  color: #64748B;
+}
+
+.pricing-tab-switcher {
+  display: inline-flex;
+  background: #EEF2F7;
+  padding: 4px;
+  border-radius: 14px;
+  gap: 4px;
+}
+
+.pricing-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: none;
+  background: transparent;
+  color: #475569;
+  font-size: 0.88rem;
+  font-weight: 700;
+  padding: 9px 18px;
+  border-radius: 10px;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.pricing-tab-btn:hover {
+  color: #0F172A;
+}
+
+.pricing-tab-btn.active {
+  background: #FFFFFF;
+  color: #063A9B;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+.pricing-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: #E2E8F0;
+  color: #334155;
+}
+
+.pricing-tab-btn.active .pricing-tab-count {
+  background: #DBEAFE;
+  color: #063A9B;
+}
+
+/* Feedback Banner */
+.pricing-toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 16px;
+  border-radius: 12px;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.pricing-toast.success {
+  background: #ECFDF5;
+  border: 1px solid #A7F3D0;
+  color: #065F46;
+}
+
+.pricing-toast.error {
+  background: #FEF2F2;
+  border: 1px solid #FECACA;
+  color: #991B1B;
+}
+
+.pricing-toast-close {
+  background: none;
+  border: none;
+  color: inherit;
+  font-size: 1rem;
+  cursor: pointer;
+  opacity: 0.7;
+  padding: 2px 6px;
+}
+
+.pricing-toast-close:hover {
+  opacity: 1;
+}
+
+/* Clean Surface Card */
+.pricing-surface {
+  background: #FFFFFF;
+  border: 1px solid #E6ECF5;
+  border-radius: 18px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.03);
+  padding: 22px;
+}
+
+.pricing-surface-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.pricing-surface-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #0F172A;
+}
+
+.pricing-surface-hint {
+  margin: 3px 0 0;
+  font-size: 0.82rem;
+  color: #64748B;
+}
+
+/* Clean Form Controls */
+.pricing-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+  gap: 14px;
+}
+
+.pricing-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pricing-label {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #334155;
+}
+
+.pricing-input,
+.pricing-select {
+  width: 100%;
+  height: 44px;
+  padding: 0 13px;
+  border-radius: 12px;
+  border: 1.5px solid #DCE4F0;
+  background: #FAFBFD;
+  color: #0F172A;
+  font-size: 0.92rem;
+  font-weight: 500;
+  outline: none;
+  transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.pricing-input:focus,
+.pricing-select:focus {
+  border-color: #063A9B;
+  background: #FFFFFF;
+  box-shadow: 0 0 0 3px rgba(6, 58, 155, 0.1);
+}
+
+.pricing-currency-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.pricing-currency-prefix {
+  position: absolute;
+  left: 13px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #64748B;
+  pointer-events: none;
+}
+
+.pricing-currency-wrap .pricing-input {
+  padding-left: 48px;
+  font-weight: 700;
+}
+
+.pricing-form-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid #F1F5F9;
+}
+
+.pricing-checkbox-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: #334155;
+  cursor: pointer;
+  user-select: none;
+}
+
+.pricing-checkbox-pill input {
+  width: 17px;
+  height: 17px;
+  accent-color: #063A9B;
+  cursor: pointer;
+}
+
+.pricing-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 44px;
+  padding: 0 22px;
+  border: none;
+  border-radius: 12px;
+  background: #063A9B;
+  color: #FFFFFF;
+  font-size: 0.9rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 4px 12px rgba(6, 58, 155, 0.22);
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.pricing-primary-btn:hover:not(:disabled) {
+  background: #0B57D0;
+  transform: translateY(-1px);
+}
+
+.pricing-primary-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Search Bar */
+.pricing-search-box {
+  position: relative;
+  width: 100%;
+  max-width: 260px;
+}
+
+.pricing-search-box i {
+  position: absolute;
+  left: 13px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: #94A3B8;
+  font-size: 0.85rem;
+}
+
+.pricing-search-box .pricing-input {
+  padding-left: 36px;
+  height: 40px;
+}
+
+/* Route Fares List — Scannable Row Cards */
+.pricing-routes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pricing-route-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid #E8EEF6;
+  background: #FAFBFD;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.pricing-route-row:hover {
+  border-color: #CBD5E1;
+  background: #FFFFFF;
+}
+
+.pricing-route-endpoints {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: #0F172A;
+}
+
+.pricing-route-arrow {
+  color: #94A3B8;
+  font-weight: 700;
+}
+
+.pricing-route-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.pricing-fare-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  background: #EFF6FF;
+  color: #063A9B;
+  font-size: 0.92rem;
+  font-weight: 800;
+}
+
+.pricing-fare-chip.parcel {
+  background: #FEF9C3;
+  color: #854D0E;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.pricing-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.pricing-ghost-btn {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid #DCE4F0;
+  background: #FFFFFF;
+  color: #334155;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.pricing-ghost-btn:hover {
+  border-color: #063A9B;
+  color: #063A9B;
+  background: #F8FAFF;
+}
+
+.pricing-ghost-btn.danger:hover {
+  border-color: #EF4444;
+  color: #DC2626;
+  background: #FEF2F2;
+}
+
+/* Areas Grouped Grid */
+.pricing-zone-section {
+  margin-top: 18px;
+}
+
+.pricing-zone-section:first-child {
+  margin-top: 0;
+}
+
+.pricing-zone-title {
+  font-size: 0.78rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #64748B;
+  margin: 0 0 10px;
+}
+
+.pricing-areas-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 10px;
+}
+
+.pricing-area-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  border: 1px solid #E8EEF6;
+  background: #FAFBFD;
+}
+
+.pricing-area-card.inactive {
+  opacity: 0.62;
+}
+
+.pricing-area-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.pricing-status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #10B981;
+}
+
+.pricing-area-card.inactive .pricing-status-dot {
+  background: #94A3B8;
+}
+
+.pricing-area-name {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #0F172A;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Empty State */
+.pricing-empty {
+  text-align: center;
+  padding: 36px 20px;
+  border-radius: 14px;
+  background: #F8FAFC;
+  border: 1px dashed #CBD5E1;
+  color: #64748B;
+}
+
+.pricing-empty-title {
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: #334155;
+  margin: 0 0 4px;
+}
+
+.pricing-empty-sub {
+  font-size: 0.85rem;
+  margin: 0;
+}
+
+
+/* ==========================================================================
+   Dark Mode — Areas & Pricing Page
+   ========================================================================== */
+.admin-layout-root[data-admin-theme='dark'] .pricing-page-title,
+.admin-layout-root[data-admin-theme='dark'] .pricing-surface-title,
+.admin-layout-root[data-admin-theme='dark'] .pricing-route-endpoints,
+.admin-layout-root[data-admin-theme='dark'] .pricing-area-name,
+.admin-layout-root[data-admin-theme='dark'] .pricing-empty-title {
+  color: #F8FAFC;
+}
+
+.admin-layout-root[data-admin-theme='dark'] .pricing-page-subtitle,
+.admin-layout-root[data-admin-theme='dark'] .pricing-surface-hint,
+.admin-layout-root[data-admin-theme='dark'] .pricing-zone-title,
+.admin-layout-root[data-admin-theme='dark'] .pricing-empty-sub,
+.admin-layout-root[data-admin-theme='dark'] .pricing-currency-prefix {
+  color: #94A3B8;
+}
+
+.admin-layout-root[data-admin-theme='dark'] .pricing-label,
+.admin-layout-root[data-admin-theme='dark'] .pricing-checkbox-pill {
+  color: #CBD5E1;
+}
+
+.admin-layout-root[data-admin-theme='dark'] .pricing-tab-switcher {
+  background: #131C31;
+  border: 1px solid #1E293B;
+}
+
+.admin-layout-root[data-admin-theme='dark'] .pricing-tab-btn {
+  color: #94A3B8;
+}
+
+.admin-layout-root[data-admin-theme='dark'] .pricing-tab-btn.active {
+  background: #1E293B;
+  color: #60A5FA;
+  box-shadow: none;
+}
+
+.admin-layout-root[data-admin-theme='dark'] .pricing-tab-count {
+  background: #0F172A;
+  color: #94A3B8;
+}
+
+.admin-layout-root[data-admin-theme='dark'] .pricing-tab-btn.active .pricing-tab-count {
+  background: rgba(59, 130, 246, 0.2);
+  color: #93C5FD;
+}
+
+.admin-layout-root[data-admin-theme='dark'] .pricing-surface {
+  background: #131C31;
+  border-color: #1E293B;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22);
+}
+
+.admin-layout-root[data-admin-theme='dark'] .pricing-input,
+.admin-layout-root[data-admin-theme='dark'] .pricing-select {
+  background: #0F172A;
+  border-color: #334155;
+  color: #F8FAFC;
+}
+
+.admin-layout-root[data-admin-theme='dark'] .pricing-input:focus,
+.admin-layout-root[data-admin-theme='dark'] .pricing-select:focus {
+  border-color: #3B82F6;
+  background: #0B1120;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22);
+}
+
+.admin-layout-root[data-admin-theme='dark'] .pricing-form-footer {
+  border-top-color: #1E293B;
+}
+
+.admin-layout-root[data-admin-theme='dark'] .pricing-route-row,
+.admin-layout-root[data-admin-theme='dark'] .pricing-area-card {
+  background: #0F172A;
+  border-color: #1E293B;
+}
+
+.admin-layout-root[data-admin-theme='dark'] .pricing-route-row:hover {
+  border-color: #334155;
+  background: #162036;
+}
+
+.admin-layout-root[data-admin-theme='dark'] .pricing-fare-chip {
+  background: rgba(59, 130, 246, 0.18);
+  color: #93C5FD;
+}
+
+.admin-layout-root[data-admin-theme='dark'] .pricing-fare-chip.parcel {
+  background: rgba(250, 204, 21, 0.14);
+  color: #FDE047;
+}
+
+.admin-layout-root[data-admin-theme='dark'] .pricing-ghost-btn {
+  background: #1E293B;
+  border-color: #334155;
+  color: #CBD5E1;
+}
+
+.admin-layout-root[data-admin-theme='dark'] .pricing-ghost-btn:hover {
+  border-color: #60A5FA;
+  color: #93C5FD;
+  background: #273549;
+}
+
+.admin-layout-root[data-admin-theme='dark'] .pricing-ghost-btn.danger:hover {
+  border-color: #F87171;
+  color: #FCA5A5;
+  background: rgba(239, 68, 68, 0.14);
+}
+
+.admin-layout-root[data-admin-theme='dark'] .pricing-empty {
+  background: #0F172A;
+  border-color: #334155;
+}
+
+/* ==========================================================================
+   Mobile Responsiveness — Areas & Pricing Page
+   ========================================================================== */
+@media (max-width: 768px) {
+  .pricing-page {
+    gap: 14px;
+  }
+
+  .pricing-top-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .pricing-page-title {
+    font-size: 1.25rem;
+  }
+
+  .pricing-page-subtitle {
+    font-size: 0.84rem;
+  }
+
+  .pricing-tab-switcher {
+    display: flex;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  .pricing-tab-btn {
+    flex: 1;
+    justify-content: center;
+    padding: 9px 12px;
+    font-size: 0.84rem;
+  }
+
+  .pricing-surface {
+    padding: 16px 14px;
+    border-radius: 14px;
+  }
+
+  .pricing-surface-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+
+  .pricing-search-box {
+    max-width: 100%;
+  }
+
+  .pricing-form-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+
+  .pricing-form-footer {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .pricing-primary-btn {
+    width: 100%;
+    min-height: 44px;
+  }
+
+  .pricing-route-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 13px;
+  }
+
+  .pricing-route-endpoints {
+    font-size: 0.92rem;
+  }
+
+  .pricing-route-meta {
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .pricing-row-actions {
+    width: 100%;
+    display: flex;
+    gap: 8px;
+  }
+
+  .pricing-row-actions .pricing-ghost-btn {
+    flex: 1;
+    min-height: 38px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .pricing-areas-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .pricing-area-card {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .pricing-area-left {
+    flex: 1 1 160px;
+  }
+
+  .pricing-area-card .pricing-row-actions {
+    width: auto;
+    flex-shrink: 0;
+  }
+
+  .pricing-toast {
+    font-size: 0.82rem;
+    padding: 11px 13px;
+  }
+}
+
+@media (max-width: 420px) {
+  .pricing-area-card .pricing-row-actions {
+    width: 100%;
+  }
+}

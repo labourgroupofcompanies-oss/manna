@@ -9,7 +9,7 @@ import type {
 import { mediaUploadManager, type UploadProgress } from '../storage/mediaUploadManager';
 import { offlineMediaQueue } from '../storage/offlineMediaQueue';
 import { validateAudioFile } from '../../utils/audioOptimizer';
-import { validateGhanaPhone, resolveRiderPhotoUrl } from '../../utils';
+import { validateGhanaPhone, resolveRiderPhotoUrl, toFriendlyErrorMessage } from '../../utils';
 
 const RECENT_ORDERS_KEY = 'okada_recent_orders';
 const BOOKING_TOKENS_STORAGE_KEY = 'okada_booking_capability_tokens';
@@ -77,8 +77,7 @@ export const orderService = {
     if (!isSupabaseConfigured || !supabase) {
       return {
         success: false,
-        error:
-          'Supabase backend credentials are not configured. Please add your VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env to submit real orders.'
+        error: 'We are unable to send your request right now. Please try again shortly.'
       };
     }
 
@@ -125,8 +124,12 @@ export const orderService = {
       return this.dispatchToEdgeFunction({
         customerPhone: trimmedPhone,
         orderType: 'text',
+        serviceType: payload.serviceType || 'ride',
         orderDescription: payload.orderDescription.trim(),
-        pickupStation: payload.pickupStation || null
+        pickupStation: payload.pickupStation || payload.pickupArea || null,
+        pickupArea: payload.pickupArea || null,
+        dropoffArea: payload.dropoffArea || null,
+        fareAmount: payload.fareAmount ?? null
       });
     }
 
@@ -144,7 +147,7 @@ export const orderService = {
       if (!validation.isValid) {
         return {
           success: false,
-          error: validation.error || 'Audio validation failed.'
+          error: validation.error || 'We could not use that voice note. Please try recording it again.'
         };
       }
 
@@ -191,7 +194,10 @@ export const orderService = {
           }
           return {
             success: false,
-            error: uploadResult.error || 'Failed to upload voice note. Please try again.'
+            error: toFriendlyErrorMessage(
+              uploadResult.error,
+              'We could not upload your voice note right now. Please try again.'
+            )
           };
         }
 
@@ -224,14 +230,18 @@ export const orderService = {
       return this.dispatchToEdgeFunction({
         customerPhone: trimmedPhone,
         orderType: 'voice',
+        serviceType: payload.serviceType || 'ride',
         voiceRecordingPath: uploadedPath,
-        pickupStation: payload.pickupStation || null
+        pickupStation: payload.pickupStation || payload.pickupArea || null,
+        pickupArea: payload.pickupArea || null,
+        dropoffArea: payload.dropoffArea || null,
+        fareAmount: payload.fareAmount ?? null
       });
     }
 
     return {
       success: false,
-      error: 'Invalid order type specified.'
+      error: 'Please choose either a text or voice request and try again.'
     };
   },
 
@@ -240,7 +250,7 @@ export const orderService = {
    */
   async dispatchToEdgeFunction(body: Record<string, unknown>): Promise<SubmitOrderResponse> {
     if (!supabase) {
-      return { success: false, error: 'Supabase client is not available.' };
+      return { success: false, error: 'We are unable to send your request right now. Please try again shortly.' };
     }
 
     // 1. Direct Database Insert (Fast, native, zero-CORS)
@@ -248,8 +258,15 @@ export const orderService = {
       const orderRef = generateOrderReference();
       const customerPhone = String(body.customerPhone || '').trim();
       const orderType = String(body.orderType || 'text') as 'text' | 'voice';
+      const serviceType = (body.serviceType as 'ride' | 'delivery') || 'ride';
       const orderDescription = (body.orderDescription as string) || null;
       const pickupStation = (body.pickupStation as string) || null;
+      const pickupArea = (body.pickupArea as string) || null;
+      const dropoffArea = (body.dropoffArea as string) || null;
+      const fareAmount =
+        body.fareAmount != null && Number.isFinite(Number(body.fareAmount))
+          ? Number(body.fareAmount)
+          : null;
       const voiceRecordingPath = (body.voiceRecordingPath as string) || null;
       const createdAt = new Date().toISOString();
 
@@ -273,16 +290,26 @@ export const orderService = {
         booking_token_hash: bookingTokenHash
       };
 
-      let { error: dbError } = await supabase
-        .from('orders')
-        .insert(
-          pickupStation
-            ? { ...baseInsertPayload, pickup_station: pickupStation, dispatch_wave: 1 }
-            : baseInsertPayload
-        );
+      const extendedInsertPayload: Record<string, unknown> = {
+        ...baseInsertPayload,
+        service_type: serviceType,
+        ...(pickupStation ? { pickup_station: pickupStation, dispatch_wave: 1 } : {}),
+        ...(pickupArea ? { pickup_area: pickupArea } : {}),
+        ...(dropoffArea ? { dropoff_area: dropoffArea } : {}),
+        ...(fareAmount != null ? { fare_amount: fareAmount } : {})
+      };
 
-      // Backwards-compatible fallback if pickup_station column hasn't been migrated yet
-      if (dbError && pickupStation && dbError.message?.toLowerCase().includes('pickup_station')) {
+      let { error: dbError } = await supabase.from('orders').insert(extendedInsertPayload);
+
+      // Backwards-compatible fallback if pricing/station columns haven't been migrated yet
+      if (
+        dbError &&
+        (dbError.message?.toLowerCase().includes('pickup_area') ||
+          dbError.message?.toLowerCase().includes('dropoff_area') ||
+          dbError.message?.toLowerCase().includes('fare_amount') ||
+          dbError.message?.toLowerCase().includes('service_type') ||
+          dbError.message?.toLowerCase().includes('pickup_station'))
+      ) {
         const retry = await supabase.from('orders').insert(baseInsertPayload);
         dbError = retry.error;
       }
@@ -294,8 +321,12 @@ export const orderService = {
           orderReference: orderRef,
           customerPhone,
           orderType,
+          serviceType,
           requestDescription: orderDescription,
           pickupStation,
+          pickupArea,
+          dropoffArea,
+          fareAmount,
           voiceRecordingPath,
           status: 'pending',
           bookingToken: rawBookingToken,
@@ -317,29 +348,28 @@ export const orderService = {
       }
 
       if (dbError) {
-        if (dbError.message?.includes('violates row-level security') || dbError.code === '42501') {
-          return {
-            success: false,
-            error:
-              'Supabase permissions missing: please run the provided SQL setup script in your Supabase Dashboard SQL Editor to allow customer orders.'
-          };
-        }
+        console.error('[orderService] Database insert error:', dbError);
         return {
           success: false,
-          error: dbError.message || 'Failed to submit order to database.'
+          error: toFriendlyErrorMessage(
+            dbError,
+            'We could not place your request right now. Please try again.'
+          )
         };
       }
     } catch (err: unknown) {
-      const error = err as Error;
       return {
         success: false,
-        error: error.message || 'A network error occurred while placing your order. Please try again.'
+        error: toFriendlyErrorMessage(
+          err,
+          'We could not connect right now. Please check your internet and try again.'
+        )
       };
     }
 
     return {
       success: false,
-      error: 'Could not complete order submission.'
+      error: 'We could not complete your request right now. Please try again.'
     };
   },
 
@@ -440,7 +470,7 @@ export const orderService = {
     if (!ref) {
       return {
         success: false,
-        error: 'Please enter a valid order reference (e.g. OKD-8K2N5P).'
+        error: 'Please enter your order code (for example, OKD-8K2N5P).'
       };
     }
 
@@ -463,7 +493,17 @@ export const orderService = {
             bookingToken: restoredCapabilityToken || undefined,
             customerPhone: raw.customerPhone || raw.customer_phone || '',
             orderType: raw.orderType || raw.order_type || 'text',
+            serviceType: raw.serviceType || raw.service_type || 'ride',
             requestDescription: raw.requestDescription || raw.order_description || null,
+            pickupStation: raw.pickupStation || raw.pickup_station || null,
+            pickupArea: raw.pickupArea || raw.pickup_area || null,
+            dropoffArea: raw.dropoffArea || raw.dropoff_area || null,
+            fareAmount:
+              raw.fareAmount != null
+                ? Number(raw.fareAmount)
+                : raw.fare_amount != null
+                ? Number(raw.fare_amount)
+                : null,
             voiceRecordingPath: raw.voiceRecordingPath || raw.voice_recording_path || null,
             customerComment: raw.customerComment ?? raw.customer_comment ?? null,
             status: raw.status || 'pending',
@@ -559,7 +599,7 @@ export const orderService = {
 
     return {
       success: false,
-      error: `No ride request found matching reference "${ref}". Please verify the code and try again.`
+      error: "We couldn't find that ride. Please double-check your code and try again."
     };
   },
 
@@ -602,7 +642,17 @@ export const orderService = {
               orderReference: (raw.orderReference || raw.order_reference || '').toUpperCase(),
               customerPhone: raw.customerPhone || raw.customer_phone || formatted,
               orderType: raw.orderType || raw.order_type || 'text',
+              serviceType: raw.serviceType || raw.service_type || 'ride',
               requestDescription: raw.requestDescription || raw.order_description || null,
+              pickupStation: raw.pickupStation || raw.pickup_station || null,
+              pickupArea: raw.pickupArea || raw.pickup_area || null,
+              dropoffArea: raw.dropoffArea || raw.dropoff_area || null,
+              fareAmount:
+                raw.fareAmount != null
+                  ? Number(raw.fareAmount)
+                  : raw.fare_amount != null
+                  ? Number(raw.fare_amount)
+                  : null,
               voiceRecordingPath: raw.voiceRecordingPath || raw.voice_recording_path || null,
               customerComment: raw.customerComment ?? raw.customer_comment ?? null,
               status: raw.status || 'pending',
@@ -689,7 +739,7 @@ export const orderService = {
     if (orders.length === 0) {
       return {
         success: false,
-        error: `No ride requests found for phone number ${formatted}.`
+        error: "We couldn't find any rides for this phone number yet."
       };
     }
 
@@ -777,24 +827,24 @@ export const orderService = {
         );
 
         if (rpcError) {
+          console.error('[orderService] add_order_comment error:', rpcError);
           return {
             success: false,
-            error:
-              rpcError.code === 'PGRST202'
-                ? 'Comment feature requires running the latest SQL migration (add_order_comment) in Supabase.'
-                : rpcError.message
+            error: 'We could not save your note right now. Please try again.'
           };
         }
 
         if (!rpcData || !rpcData.success) {
           return {
             success: false,
-            error: rpcData?.error || 'Could not save comment.'
+            error: toFriendlyErrorMessage(rpcData?.error, 'We could not save your note right now.')
           };
         }
       } catch (err: unknown) {
-        const error = err as Error;
-        return { success: false, error: error.message || 'Failed to save comment.' };
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(err, 'We could not save your note right now. Please try again.')
+        };
       }
     }
 
@@ -838,7 +888,10 @@ export const orderService = {
           if (!rpcData.success) {
             return {
               success: false,
-              error: rpcData.error || 'Could not cancel order.'
+              error: toFriendlyErrorMessage(
+                rpcData.error,
+                'This ride can no longer be cancelled. It may have already been accepted.'
+              )
             };
           }
         } else {
@@ -854,21 +907,25 @@ export const orderService = {
             .select('id');
 
           if (updateError) {
-            return { success: false, error: updateError.message };
+            console.error('[orderService] cancelOrder update error:', updateError);
+            return {
+              success: false,
+              error: 'We could not cancel your ride right now. Please try again.'
+            };
           }
 
           if (!updatedRows || updatedRows.length === 0) {
             return {
               success: false,
-              error: rpcError
-                ? 'Cancel Ride is missing the cancel_order_by_reference database function in Supabase. Please run the SQL migration in your Supabase SQL Editor.'
-                : 'Order cannot be cancelled. It may have already been accepted or cancelled.'
+              error: 'This ride can no longer be cancelled. It may have already been accepted or cancelled.'
             };
           }
         }
       } catch (err: unknown) {
-        const error = err as Error;
-        return { success: false, error: error.message };
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(err, 'We could not cancel your ride right now. Please try again.')
+        };
       }
     }
 
@@ -1180,16 +1237,25 @@ export const orderService = {
         if (error) {
           // If RPC not yet deployed, fall through to local save with warning
           if (!error.message?.toLowerCase().includes('submit_order_rating')) {
-            return { success: false, error: error.message };
+            return {
+              success: false,
+              error: toFriendlyErrorMessage(error, 'We could not save your rating right now. Please try again.')
+            };
           }
         } else if (data && typeof data === 'object' && (data as { success?: boolean }).success === false) {
           return {
             success: false,
-            error: (data as { error?: string }).error || 'Could not submit rating.'
+            error: toFriendlyErrorMessage(
+              (data as { error?: string }).error,
+              'We could not save your rating right now. Please try again.'
+            )
           };
         }
       } catch (err: unknown) {
-        return { success: false, error: (err as Error).message || 'Could not submit rating.' };
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(err, 'We could not save your rating right now. Please try again.')
+        };
       }
     }
 
@@ -1249,19 +1315,28 @@ export const orderService = {
 
         if (error) {
           if (!error.message?.toLowerCase().includes('submit_order_complaint')) {
-            return { success: false, error: error.message };
+            return {
+              success: false,
+              error: toFriendlyErrorMessage(error, 'We could not send your report right now. Please try again.')
+            };
           }
         } else if (data && typeof data === 'object') {
           const resObj = data as { success?: boolean; dispute_reference?: string; error?: string };
           if (resObj.success === false) {
-            return { success: false, error: resObj.error || 'Could not submit complaint.' };
+            return {
+              success: false,
+              error: toFriendlyErrorMessage(resObj.error, 'We could not send your report right now. Please try again.')
+            };
           }
           if (resObj.dispute_reference) {
             disputeRef = resObj.dispute_reference;
           }
         }
       } catch (err: unknown) {
-        return { success: false, error: (err as Error).message || 'Could not submit complaint.' };
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(err, 'We could not send your report right now. Please try again.')
+        };
       }
     }
 

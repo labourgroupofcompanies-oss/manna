@@ -15,6 +15,8 @@ export const MannaHeroBanner: React.FC<MannaHeroBannerProps> = ({
           src="/meyourm-wordmark-white.png"
           alt="Meyourm"
           className="manna-hero-wordmark"
+          fetchPriority="high"
+          decoding="async"
           draggable={false}
         />
 

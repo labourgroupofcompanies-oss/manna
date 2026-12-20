@@ -233,7 +233,7 @@ export const AdminDisputesPage: React.FC = () => {
               <span>Disputes & Complaints Directory ({disputes.length})</span>
             </h2>
             <div style={{ fontSize: '0.8rem', color: '#64748B', marginTop: 2 }}>
-              Resolve customer and rider grievances with full audit trail logging
+              Customer and rider complaints
             </div>
           </div>
 
@@ -324,7 +324,7 @@ export const AdminDisputesPage: React.FC = () => {
               </div>
               <div className="admin-empty-title">No Disputes Found</div>
               <p className="admin-empty-desc">
-                No dispute or complaint records match the search or filter criteria. Everything is peaceful!
+                No complaints found.
               </p>
             </div>
           ) : (
@@ -574,7 +574,7 @@ export const AdminDisputesPage: React.FC = () => {
                   </p>
                 ) : disputeUpdates.length === 0 ? (
                   <p style={{ fontSize: '0.8rem', color: '#64748B' }}>
-                    No administrative notes logged yet. Use the status control below to record actions.
+                    No notes yet.
                   </p>
                 ) : (
                   <div className="admin-timeline">

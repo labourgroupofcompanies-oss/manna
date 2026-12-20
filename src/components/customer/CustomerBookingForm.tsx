@@ -1,24 +1,24 @@
-import React, { useState, useId, useEffect } from 'react';
-import { useVoiceRecorder } from '../../hooks';
-import {
-  validateGhanaPhone,
-  validateGuidedTextOrder,
-  formatGuidedOrderDescription,
-  getRecentPlaces,
-  saveRecentPlaces,
-  QUICK_NOTE_CHIPS,
-  STATIONS_BY_ZONE,
-  matchStation,
-  type ServiceType
-} from '../../utils';
-import { orderService, pushNotificationService } from '../../services';
+import React, { useState, useId, useEffect, useMemo, Suspense, lazy } from 'react';
+import { useVoiceRecorder } from '../../hooks/useVoiceRecorder';
+import { validateGhanaPhone } from '../../utils/formatters';
+import { toFriendlyErrorMessage } from '../../utils/errorMessages';
+import { getSupportPhone, getSupportTelLink, getSupportWhatsAppLink } from '../../utils/support';
+import { QUICK_NOTE_CHIPS, type ServiceType } from '../../utils/orderGuidance';
+import { orderService } from '../../services/orders/orderService';
+import { pushNotificationService } from '../../services/firebase/pushNotificationService';
+import { pricingService } from '../../services/pricing/pricingService';
 import { mediaUploadManager } from '../../services/storage/mediaUploadManager';
 import { offlineMediaQueue, type QueuedUploadItem } from '../../services/storage/offlineMediaQueue';
-import { VoiceRecorder } from '../voice/VoiceRecorder';
-import { OrderTracker } from './OrderTracker';
 import { MannaHeroBanner } from '../common/MannaHeroBanner';
-import type { Order } from '../../types';
+import type { Order, PricingArea, AreaFare } from '../../types';
 import './CustomerBookingForm.css';
+
+const VoiceRecorder = lazy(() =>
+  import('../voice/VoiceRecorder').then((m) => ({ default: m.VoiceRecorder }))
+);
+const OrderTracker = lazy(() =>
+  import('./OrderTracker').then((m) => ({ default: m.OrderTracker }))
+);
 
 export interface CustomerBookingFormProps {
   onOrderSubmitted?: (order: Order) => void;
@@ -30,10 +30,9 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
   onSwitchToTrack
 }) => {
   const phoneInputId = useId();
-  const stationSelectId = useId();
-  const pickupInputId = useId();
-  const destinationInputId = useId();
-  const noteInputId = useId();
+  const pickupAreaSelectId = useId();
+  const dropoffAreaSelectId = useId();
+  const landmarkInputId = useId();
 
   // Contact number state (remember last used phone for repeat bookings)
   const [phone, setPhone] = useState(() => {
@@ -49,19 +48,21 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
   // Service type: 'ride' (default) or 'delivery'
   const [serviceType, setServiceType] = useState<ServiceType>('ride');
 
+  // Admin-configured Areas & Route Fares (hydrated from local cache for instant first render)
+  const [areas, setAreas] = useState<PricingArea[]>(() => pricingService.getCachedAreas());
+  const [areaFares, setAreaFares] = useState<AreaFare[]>(() => pricingService.getCachedAreaFares());
+  const [loadingPricing, setLoadingPricing] = useState(
+    () => pricingService.getCachedAreas().length === 0
+  );
+
+  const [pickupAreaId, setPickupAreaId] = useState('');
+  const [dropoffAreaId, setDropoffAreaId] = useState('');
+  const [areasTouched, setAreasTouched] = useState(false);
+
   // Order mode state: 'type' or 'voice' (default: 'type')
   const [orderMode, setOrderMode] = useState<'type' | 'voice'>('type');
-
-  // Guided text order fields & nearest pickup station (for Wave 1 dispatch)
-  const [pickupStation, setPickupStation] = useState('');
-  const [pickup, setPickup] = useState('');
-  const [destination, setDestination] = useState('');
-  const [extraNote, setExtraNote] = useState('');
-  const [pickupTouched, setPickupTouched] = useState(false);
-  const [destinationTouched, setDestinationTouched] = useState(false);
+  const [landmarkNote, setLandmarkNote] = useState('');
   const [voiceTouched, setVoiceTouched] = useState(false);
-  const [activeRouteField, setActiveRouteField] = useState<'pickup' | 'destination'>('pickup');
-  const [recentPlaces, setRecentPlaces] = useState<string[]>(() => getRecentPlaces());
 
   // Voice recording hook
   const voiceRecorder = useVoiceRecorder();
@@ -75,6 +76,27 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
   const [pendingOfflineItems, setPendingOfflineItems] = useState<QueuedUploadItem[]>([]);
   const [isSyncingOffline, setIsSyncingOffline] = useState(false);
   const [onlineRidersCount, setOnlineRidersCount] = useState<number | null>(null);
+
+  // Load admin-configured areas and fares (stale-while-revalidate)
+  useEffect(() => {
+    let active = true;
+    if (areas.length === 0) {
+      setLoadingPricing(true);
+    }
+    Promise.all([pricingService.getAreas(false), pricingService.getAreaFares(false)])
+      .then(([fetchedAreas, fetchedFares]) => {
+        if (!active) return;
+        setAreas(fetchedAreas);
+        setAreaFares(fetchedFares);
+      })
+      .finally(() => {
+        if (active) setLoadingPricing(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Check online rider availability on mount (and every 20s)
   useEffect(() => {
@@ -99,6 +121,33 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
     return unsubscribe;
   }, []);
 
+  // Group areas by zone for tidy dropdown navigation
+  const areasByZone = useMemo(() => {
+    const groups: Record<string, PricingArea[]> = {};
+    for (const area of areas) {
+      const zone = area.zone || 'General';
+      if (!groups[zone]) groups[zone] = [];
+      groups[zone].push(area);
+    }
+    return groups;
+  }, [areas]);
+
+  const zoneNames = useMemo(() => Object.keys(areasByZone), [areasByZone]);
+  const pickupAreaObj = useMemo(
+    () => areas.find((a) => a.id === pickupAreaId) || null,
+    [areas, pickupAreaId]
+  );
+  const dropoffAreaObj = useMemo(
+    () => areas.find((a) => a.id === dropoffAreaId) || null,
+    [areas, dropoffAreaId]
+  );
+
+  // Resolve exact fare for selected route
+  const fareLookup = useMemo(
+    () => pricingService.resolveFare(areaFares, pickupAreaId, dropoffAreaId, serviceType),
+    [areaFares, pickupAreaId, dropoffAreaId, serviceType]
+  );
+
   const handleSyncOffline = async () => {
     if (isSyncingOffline) return;
     setIsSyncingOffline(true);
@@ -112,29 +161,25 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
   // Validation
   const phoneValidation = validateGhanaPhone(phone);
   const isPhoneValid = phoneValidation.isValid;
+  const areAreasSelected = Boolean(pickupAreaObj && dropoffAreaObj);
+  const isFareReady = areAreasSelected && fareLookup.found && fareLookup.amount != null;
 
-  const guidedValidation = validateGuidedTextOrder({
-    serviceType,
-    pickup,
-    destination,
-    extraNote
-  });
-
-  const formattedTextDescription = formatGuidedOrderDescription({
-    serviceType,
-    pickup,
-    destination,
-    extraNote
-  });
-
-  const isOrderDetailsProvided =
+  const isDetailsValid =
     orderMode === 'type'
-      ? guidedValidation.isValid
+      ? true // Pickup & Drop-off areas are already selected; landmark note is optional
       : Boolean(voiceRecorder.audioBlob) && !voiceRecorder.isRecording;
 
-  const isFormValid = isPhoneValid && isOrderDetailsProvided;
-  const autoMatchedStation =
-    !pickupStation && orderMode === 'type' && pickup.trim() ? matchStation(pickup) : null;
+  const isFormValid = isPhoneValid && isFareReady && isDetailsValid;
+
+  const buildOrderDescription = (): string => {
+    const label = serviceType === 'delivery' ? 'Parcel' : 'Ride';
+    const route = `${pickupAreaObj?.name || ''} → ${dropoffAreaObj?.name || ''}`;
+    const trimmedLandmark = landmarkNote.trim();
+    if (trimmedLandmark) {
+      return `${label}: ${route} | Spot/Note: ${trimmedLandmark}`;
+    }
+    return `${label}: ${route}`;
+  };
 
   const focusFieldById = (id: string) => {
     if (typeof document === 'undefined') return;
@@ -150,23 +195,14 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
     if (submissionError) setSubmissionError(null);
   };
 
-  const handleSwapRoute = () => {
-    setPickup(destination);
-    setDestination(pickup);
-  };
-
-  const handleSelectRecentPlace = (place: string) => {
-    if (activeRouteField === 'pickup' || !pickup.trim()) {
-      setPickup(place);
-      setActiveRouteField('destination');
-    } else {
-      setDestination(place);
-    }
+  const handleSwapAreas = () => {
+    setPickupAreaId(dropoffAreaId);
+    setDropoffAreaId(pickupAreaId);
     if (submissionError) setSubmissionError(null);
   };
 
   const handleToggleQuickNote = (chip: string) => {
-    const trimmed = extraNote.trim();
+    const trimmed = landmarkNote.trim();
     const parts = trimmed ? trimmed.split(',').map((p) => p.trim()).filter(Boolean) : [];
     const existsIndex = parts.findIndex((p) => p.toLowerCase() === chip.toLowerCase());
 
@@ -175,12 +211,12 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
     } else {
       parts.push(chip);
     }
-    setExtraNote(parts.join(', '));
+    setLandmarkNote(parts.join(', '));
     if (submissionError) setSubmissionError(null);
   };
 
   const isChipActive = (chip: string) => {
-    const parts = extraNote
+    const parts = landmarkNote
       .split(',')
       .map((p) => p.trim().toLowerCase())
       .filter(Boolean);
@@ -194,25 +230,21 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
 
     if (!isFormValid) {
       setPhoneTouched(true);
-      if (orderMode === 'type') {
-        setPickupTouched(true);
-        setDestinationTouched(true);
-      } else {
+      setAreasTouched(true);
+      if (orderMode === 'voice') {
         setVoiceTouched(true);
       }
 
       if (!isPhoneValid) {
         focusFieldById(phoneInputId);
-      } else if (orderMode === 'type' && !guidedValidation.pickupValid) {
-        focusFieldById(pickupInputId);
-      } else if (orderMode === 'type' && !guidedValidation.destinationValid) {
-        focusFieldById(destinationInputId);
+      } else if (!pickupAreaId) {
+        focusFieldById(pickupAreaSelectId);
+      } else if (!dropoffAreaId) {
+        focusFieldById(dropoffAreaSelectId);
       }
       return;
     }
 
-    // Trigger browser notification permission directly inside the user's tap gesture
-    // (mobile Chrome & iOS PWA block Notification.requestPermission() after an async await)
     if (
       typeof window !== 'undefined' &&
       'Notification' in window &&
@@ -227,19 +259,25 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
     setUploadPercentage(null);
 
     try {
-      // Resolve pickup station from explicit selector OR smart-matched from typed pickup text
-      const resolvedStation =
-        pickupStation ||
-        (orderMode === 'type' ? matchStation(pickup)?.name || '' : '') ||
-        undefined;
+      const pickupName = pickupAreaObj?.name || '';
+      const dropoffName = dropoffAreaObj?.name || '';
+      const fareAmount = fareLookup.amount ?? undefined;
+      const formattedDescription = buildOrderDescription();
 
       const response = await orderService.submitOrder(
         {
           customerPhone: phoneValidation.formatted || phone.trim(),
           orderType: orderMode === 'type' ? 'text' : 'voice',
-          orderDescription: orderMode === 'type' ? formattedTextDescription : undefined,
-          pickupStation: resolvedStation,
-          audioFile: orderMode === 'voice' && voiceRecorder.audioBlob ? voiceRecorder.audioBlob : undefined,
+          serviceType,
+          orderDescription: orderMode === 'type' ? formattedDescription : undefined,
+          pickupStation: pickupName || undefined,
+          pickupArea: pickupName || undefined,
+          dropoffArea: dropoffName || undefined,
+          fareAmount,
+          audioFile:
+            orderMode === 'voice' && voiceRecorder.audioBlob
+              ? voiceRecorder.audioBlob
+              : undefined,
           durationSeconds: voiceRecorder.recordingDuration
         },
         ({ percentage }) => {
@@ -256,7 +294,12 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
       }
 
       if (!response.success || !response.orderReference) {
-        setSubmissionError(response.error || 'Failed to submit order. Please try again.');
+        setSubmissionError(
+          toFriendlyErrorMessage(
+            response.error,
+            'We could not send your request right now. Please try again.'
+          )
+        );
         return;
       }
 
@@ -269,18 +312,18 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
         }
       }
 
-      if (orderMode === 'type') {
-        setRecentPlaces(saveRecentPlaces([pickup, destination]));
-      }
-
       const confirmedOrder: Order = {
         id: response.orderId || response.orderReference,
         orderReference: response.orderReference,
         bookingToken: response.bookingToken,
         customerPhone: normalizedPhone,
         orderType: orderMode === 'type' ? 'text' : 'voice',
-        requestDescription: orderMode === 'type' ? formattedTextDescription : 'Voice Order Request',
-        pickupStation: resolvedStation || null,
+        serviceType,
+        requestDescription: orderMode === 'type' ? formattedDescription : 'Voice Order Request',
+        pickupStation: pickupName || null,
+        pickupArea: pickupName || null,
+        dropoffArea: dropoffName || null,
+        fareAmount: fareAmount ?? null,
         voiceRecordingPath: response.voiceRecordingPath || null,
         voiceNote:
           orderMode === 'voice' && voiceRecorder.audioUrl
@@ -296,31 +339,40 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
 
       orderService.saveOrderToLocalHistory(confirmedOrder);
 
-      pushNotificationService.notifyOrderCreated({
-        orderReference: confirmedOrder.orderReference,
-        bookingToken: response.bookingToken,
-        orderId: confirmedOrder.id,
-        orderType: confirmedOrder.orderType,
-        customerPhone: confirmedOrder.customerPhone,
-        orderDescription: confirmedOrder.requestDescription,
-        pickupStation: resolvedStation,
-        dispatchWave: 1
-      }).catch((notifyErr) => {
-        console.warn('Push notification dispatch warning:', notifyErr);
-      });
+      pushNotificationService
+        .notifyOrderCreated({
+          orderReference: confirmedOrder.orderReference,
+          bookingToken: response.bookingToken,
+          orderId: confirmedOrder.id,
+          orderType: confirmedOrder.orderType,
+          serviceType: confirmedOrder.serviceType,
+          customerPhone: confirmedOrder.customerPhone,
+          orderDescription: `${pickupName} → ${dropoffName}${fareAmount != null ? ` (GH₵ ${fareAmount.toFixed(2)})` : ''}`,
+          pickupStation: pickupName || undefined,
+          dispatchWave: 1
+        })
+        .catch((notifyErr) => {
+          console.warn('Push notification dispatch warning:', notifyErr);
+        });
 
-      pushNotificationService.registerCustomerNotifications({
-        orderReference: confirmedOrder.orderReference,
-        phoneNumber: confirmedOrder.customerPhone
-      }).catch(() => {});
+      pushNotificationService
+        .registerCustomerNotifications({
+          orderReference: confirmedOrder.orderReference,
+          phoneNumber: confirmedOrder.customerPhone
+        })
+        .catch(() => {});
 
       setSubmittedOrder(confirmedOrder);
       if (onOrderSubmitted) {
         onOrderSubmitted(confirmedOrder);
       }
     } catch (err: unknown) {
-      const error = err as Error;
-      setSubmissionError(error.message || 'An unexpected error occurred while submitting your order.');
+      setSubmissionError(
+        toFriendlyErrorMessage(
+          err,
+          'We could not send your request right now. Please check your internet and try again.'
+        )
+      );
     } finally {
       setIsSubmitting(false);
       setUploadPercentage(null);
@@ -329,12 +381,10 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
 
   const handleResetForNewRide = () => {
     setSubmittedOrder(null);
-    setPickupStation('');
-    setPickup('');
-    setDestination('');
-    setExtraNote('');
-    setPickupTouched(false);
-    setDestinationTouched(false);
+    setPickupAreaId('');
+    setDropoffAreaId('');
+    setLandmarkNote('');
+    setAreasTouched(false);
     setVoiceTouched(false);
     setSubmissionError(null);
     setPhoneTouched(false);
@@ -346,12 +396,20 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
       <div className="okada-screen-wrapper">
         <MannaHeroBanner ariaLabel="Meyourm Hero Banner" />
         <div className="okada-white-sheet order-success-sheet">
-          <OrderTracker
-            order={submittedOrder}
-            onOrderUpdated={(updated) => setSubmittedOrder(updated)}
-            onBookAnother={handleResetForNewRide}
-            onTrackAnother={onSwitchToTrack}
-          />
+          <Suspense
+            fallback={
+              <div style={{ padding: '2rem', textAlign: 'center', color: '#475569', fontWeight: 600 }}>
+                Loading order tracker...
+              </div>
+            }
+          >
+            <OrderTracker
+              order={submittedOrder}
+              onOrderUpdated={(updated) => setSubmittedOrder(updated)}
+              onBookAnother={handleResetForNewRide}
+              onTrackAnother={onSwitchToTrack}
+            />
+          </Suspense>
           <div className="accra-skyline-footer" aria-hidden="true" />
         </div>
       </div>
@@ -363,7 +421,7 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
       <MannaHeroBanner ariaLabel="Meyourm Branding Header" />
 
       <div className="okada-white-sheet">
-        {/* Subtle online riders pill (only shown when riders are online) */}
+        {/* Subtle online riders pill */}
         {onlineRidersCount !== null && onlineRidersCount > 0 && (
           <div className="online-riders-pill" role="status">
             <span className="online-dot" />
@@ -373,27 +431,30 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
           </div>
         )}
 
+        {onlineRidersCount === 0 && (
+          <div
+            className="online-riders-pill"
+            role="status"
+            style={{
+              background: '#FFFBEB',
+              borderColor: '#FDE68A',
+              color: '#92400E'
+            }}
+          >
+            <i className="fa-solid fa-clock" aria-hidden="true" style={{ fontSize: '0.8rem' }} />
+            <span>Riders are busy right now — pickup may take a few extra minutes</span>
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} noValidate className="booking-form-content">
-          {/* 1. Compact Phone Input */}
+          {/* 1. Phone Number */}
           <div className="compact-field-group">
             <label htmlFor={phoneInputId} className="compact-label">
-              Phone Number
+              1. Your Phone Number
             </label>
             <div className={`phone-input-box ${isPhoneValid ? 'valid' : ''}`}>
               <div className="phone-icon-addon" aria-hidden="true">
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="#063A9B"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <rect x="5" y="2" width="14" height="20" rx="3" ry="3" />
-                  <line x1="12" y1="18" x2="12.01" y2="18" />
-                </svg>
+                <i className="fa-solid fa-mobile-screen-button" style={{ color: '#063A9B', fontSize: '1.05rem' }} />
               </div>
               <input
                 id={phoneInputId}
@@ -408,7 +469,9 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
                 aria-describedby="phone-feedback-msg"
               />
               {isPhoneValid && (
-                <span className="phone-valid-check" aria-hidden="true">✓</span>
+                <span className="phone-valid-check" aria-hidden="true">
+                  <i className="fa-solid fa-check" />
+                </span>
               )}
             </div>
 
@@ -421,73 +484,177 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
             )}
           </div>
 
-          {/* 2. Nearest Moto Station (dispatches to riders there first — separate from exact pickup spot) */}
+          {/* 2. Ride or Parcel Switcher */}
+          <div className="compact-segment-bar" role="radiogroup" aria-label="Service type">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={serviceType === 'ride'}
+              className={`compact-segment-btn ${serviceType === 'ride' ? 'active' : ''}`}
+              onClick={() => setServiceType('ride')}
+            >
+              <i className="fa-solid fa-motorcycle" aria-hidden="true" style={{ marginRight: '6px' }} />
+              Ride
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={serviceType === 'delivery'}
+              className={`compact-segment-btn ${serviceType === 'delivery' ? 'active' : ''}`}
+              onClick={() => setServiceType('delivery')}
+            >
+              <i className="fa-solid fa-box" aria-hidden="true" style={{ marginRight: '6px' }} />
+              Parcel
+            </button>
+          </div>
+
+          {/* 3. Simple Area-to-Area Route Picker + Instant Fare */}
           <div className="compact-field-group">
-            <div className="compact-label-row">
-              <label htmlFor={stationSelectId} className="compact-label">
-                Nearest Moto Station
-              </label>
-              <span className="compact-optional-badge">Optional • Faster rider match</span>
-            </div>
-            <div className="station-select-wrap">
-              <span className="station-select-icon" aria-hidden="true">📍</span>
-              <select
-                id={stationSelectId}
-                value={pickupStation}
-                onChange={(e) => {
-                  setPickupStation(e.target.value);
-                  if (submissionError) setSubmissionError(null);
-                }}
-                className="station-native-select"
-              >
-                <option value="">Auto-detect or choose nearest station</option>
-                <optgroup label="Kadjebi Town">
-                  {STATIONS_BY_ZONE['Kadjebi Town'].map((st) => (
-                    <option key={st.slug} value={st.name}>
-                      {st.name}
+            <label className="compact-label">2. Choose Your Route</label>
+
+            <div className="area-route-card">
+              <div className="route-timeline" aria-hidden="true">
+                <span className="route-dot route-dot-pickup" />
+                <span className="route-line" />
+                <span className="route-dot route-dot-dest" />
+              </div>
+
+              <div className="area-selects-stack">
+                <div className="area-select-group">
+                  <label htmlFor={pickupAreaSelectId} className="route-field-label">
+                    {serviceType === 'delivery' ? 'Pickup Area' : 'From (Pickup Area)'}
+                  </label>
+                  <select
+                    id={pickupAreaSelectId}
+                    value={pickupAreaId}
+                    onChange={(e) => {
+                      setPickupAreaId(e.target.value);
+                      if (submissionError) setSubmissionError(null);
+                    }}
+                    className="area-native-select"
+                    disabled={loadingPricing}
+                  >
+                    <option value="">
+                      {loadingPricing ? 'Loading areas...' : 'Select pickup area'}
                     </option>
-                  ))}
-                </optgroup>
-                <optgroup label="Outside Kadjebi Town">
-                  {STATIONS_BY_ZONE['Outside Kadjebi Town'].map((st) => (
-                    <option key={st.slug} value={st.name}>
-                      {st.name}
+                    {zoneNames.length > 1
+                      ? zoneNames.map((zone) => (
+                          <optgroup key={zone} label={zone}>
+                            {areasByZone[zone].map((area) => (
+                              <option key={area.id} value={area.id}>
+                                {area.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))
+                      : areas.map((area) => (
+                          <option key={area.id} value={area.id}>
+                            {area.name}
+                          </option>
+                        ))}
+                  </select>
+                </div>
+
+                <div className="route-divider-row">
+                  <div className="route-divider-line" />
+                  {(pickupAreaId || dropoffAreaId) && (
+                    <button
+                      type="button"
+                      className="btn-swap-route"
+                      onClick={handleSwapAreas}
+                      title="Swap pickup and drop-off"
+                      aria-label="Swap pickup and drop-off"
+                    >
+                      <i className="fa-solid fa-arrows-up-down" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="area-select-group">
+                  <label htmlFor={dropoffAreaSelectId} className="route-field-label">
+                    {serviceType === 'delivery' ? 'Drop-off Area' : 'To (Destination Area)'}
+                  </label>
+                  <select
+                    id={dropoffAreaSelectId}
+                    value={dropoffAreaId}
+                    onChange={(e) => {
+                      setDropoffAreaId(e.target.value);
+                      if (submissionError) setSubmissionError(null);
+                    }}
+                    className="area-native-select"
+                    disabled={loadingPricing}
+                  >
+                    <option value="">
+                      {loadingPricing ? 'Loading areas...' : 'Select destination area'}
                     </option>
-                  ))}
-                </optgroup>
-              </select>
+                    {zoneNames.length > 1
+                      ? zoneNames.map((zone) => (
+                          <optgroup key={zone} label={zone}>
+                            {areasByZone[zone].map((area) => (
+                              <option key={area.id} value={area.id}>
+                                {area.name}
+                              </option>
+                            ))}
+                          </optgroup>
+                        ))
+                      : areas.map((area) => (
+                          <option key={area.id} value={area.id}>
+                            {area.name}
+                          </option>
+                        ))}
+                  </select>
+                </div>
+              </div>
             </div>
-            {autoMatchedStation && (
-              <span className="station-auto-match-hint">
-                ✓ Auto-matched to <strong>{autoMatchedStation.name}</strong> from your pickup spot
-              </span>
+
+            {areasTouched && !areAreasSelected && (
+              <div className="phone-feedback-row" aria-live="polite">
+                <span className="feedback-error-text">
+                  Please select both Pickup Area and Destination Area to see your fare.
+                </span>
+              </div>
+            )}
+
+            {/* Instant Fare Preview Card */}
+            {areAreasSelected && fareLookup.found && fareLookup.amount != null && (
+              <div className="fare-preview-card" role="status" aria-live="polite">
+                <div className="fare-preview-left">
+                  <span className="fare-preview-eyebrow">
+                    {serviceType === 'delivery' ? 'Parcel Fare' : 'Trip Fare'}
+                  </span>
+                  <span className="fare-preview-route">
+                    {pickupAreaObj?.name} → {dropoffAreaObj?.name}
+                  </span>
+                </div>
+                <div className="fare-preview-right">
+                  <span className="fare-preview-price">GH₵ {fareLookup.amount.toFixed(2)}</span>
+                  <span className="fare-preview-tag">Pay rider directly • No upfront fee</span>
+                </div>
+              </div>
+            )}
+
+            {areAreasSelected && !fareLookup.found && !loadingPricing && (
+              <div className="fare-unavailable-card" role="alert">
+                <span aria-hidden="true">
+                  <i className="fa-solid fa-circle-info" />
+                </span>
+                <span>
+                  Fare not yet set for <strong>{pickupAreaObj?.name} → {dropoffAreaObj?.name}</strong>. Please choose another route or check back soon.
+                </span>
+              </div>
             )}
           </div>
 
-          {/* 3. Compact Ride / Parcel + Type / Voice Controls */}
-          <div className="compact-controls-stack">
-            <div className="compact-segment-bar" role="radiogroup" aria-label="Service type">
-              <button
-                type="button"
-                role="radio"
-                aria-checked={serviceType === 'ride'}
-                className={`compact-segment-btn ${serviceType === 'ride' ? 'active' : ''}`}
-                onClick={() => setServiceType('ride')}
-              >
-                🛵 Ride
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={serviceType === 'delivery'}
-                className={`compact-segment-btn ${serviceType === 'delivery' ? 'active' : ''}`}
-                onClick={() => setServiceType('delivery')}
-              >
-                📦 Parcel
-              </button>
+          {/* 4. Optional Landmark / Voice Details */}
+          <div className="compact-field-group">
+            <div className="compact-label-row">
+              <label className="compact-label">3. Exact Spot or Voice Note</label>
+              <span className="compact-optional-badge">
+                {orderMode === 'type' ? 'Optional' : 'Required for Voice'}
+              </span>
             </div>
 
-            <div className="order-methods-row compact-methods" role="tablist" aria-label="Order method">
+            <div className="order-methods-row compact-methods" role="tablist" aria-label="Details method">
               <button
                 type="button"
                 role="tab"
@@ -498,10 +665,8 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
                   if (submissionError) setSubmissionError(null);
                 }}
               >
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <path d="M20 5H4c-1.1 0-1.99.9-1.99 2L2 17c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm-9 3h2v2h-2V8zm0 3h2v2h-2v-2zM8 8h2v2H8V8zm0 3h2v2H8v-2zm-1 2H5v-2h2v2zm0-3H5V8h2v2zm9 7H8v-2h8v2zm0-4h-2v-2h2v2zm0-3h-2V8h2v2zm3 3h-2v-2h2v2zm0-3h-2V8h2v2z" />
-                </svg>
-                <span>Type</span>
+                <i className="fa-solid fa-keyboard" aria-hidden="true" />
+                <span>Type Landmark</span>
               </button>
 
               <button
@@ -514,211 +679,87 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
                   if (submissionError) setSubmissionError(null);
                 }}
               >
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                  <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z" />
-                  <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z" />
-                </svg>
-                <span>Voice</span>
+                <i className="fa-solid fa-microphone" aria-hidden="true" />
+                <span>Voice Note</span>
               </button>
             </div>
-          </div>
 
-          {/* 3. Guided Type Order */}
-          {orderMode === 'type' && (
-            <div className="type-input-drawer">
-              <div className="drawer-pro-guide">
-                <span className="drawer-pro-guide-icon" aria-hidden="true">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="12" cy="12" r="10" />
-                    <line x1="12" y1="16" x2="12" y2="12" />
-                    <line x1="12" y1="8" x2="12.01" y2="8" />
-                  </svg>
-                </span>
-                <span className="drawer-pro-guide-text">
-                  {serviceType === 'delivery'
-                    ? 'Enter exact pickup location, drop-off location, and item note.'
-                    : 'Enter your exact current location, destination, and a nearby landmark.'}
-                </span>
-              </div>
+            {orderMode === 'type' && (
+              <div className="simple-landmark-box">
+                <input
+                  id={landmarkInputId}
+                  type="text"
+                  value={landmarkNote}
+                  onChange={(e) => {
+                    setLandmarkNote(e.target.value);
+                    if (submissionError) setSubmissionError(null);
+                  }}
+                  placeholder={
+                    serviceType === 'delivery'
+                      ? 'Exact spot & item (e.g. Opposite pharmacy, small box)'
+                      : 'Exact pickup spot / landmark (e.g. Opposite Shell, blue gate)'
+                  }
+                  className="guided-note-input"
+                  maxLength={180}
+                  aria-label="Exact pickup spot or landmark"
+                />
 
-              <div className="guided-route-card">
-                <div className="route-timeline" aria-hidden="true">
-                  <span className="route-dot route-dot-pickup" />
-                  <span className="route-line" />
-                  <span className="route-dot route-dot-dest" />
-                </div>
-
-                <div className="route-inputs-stack">
-                  <div className="route-field-group">
-                    <label htmlFor={pickupInputId} className="route-field-label">
-                      {serviceType === 'delivery' ? 'Exact Pickup Location' : 'Your Exact Location'}
-                    </label>
-                    <div className="route-input-wrap">
-                      <input
-                        id={pickupInputId}
-                        type="text"
-                        value={pickup}
-                        onFocus={() => setActiveRouteField('pickup')}
-                        onBlur={() => setPickupTouched(true)}
-                        onChange={(e) => {
-                          setPickup(e.target.value);
-                          if (submissionError) setSubmissionError(null);
-                        }}
-                        placeholder={
-                          serviceType === 'delivery'
-                            ? 'e.g. Behind the pharmacy, blue gate'
-                            : 'e.g. Near the pharmacy, opposite Shell'
-                        }
-                        className="route-native-input"
-                        maxLength={120}
-                      />
-                      {pickup && (
-                        <button
-                          type="button"
-                          className="route-clear-btn"
-                          onClick={() => setPickup('')}
-                          aria-label="Clear pickup"
-                        >
-                          &times;
-                        </button>
-                      )}
-                    </div>
-                    {pickupTouched && !guidedValidation.pickupValid && (
-                      <span className="route-field-hint">{guidedValidation.pickupHint}</span>
-                    )}
-                  </div>
-
-                  <div className="route-divider-row">
-                    <div className="route-divider-line" />
-                    {(pickup.trim() || destination.trim()) && (
+                <div className="quick-chips-row" aria-label="Quick note options">
+                  {QUICK_NOTE_CHIPS[serviceType].slice(0, 3).map((chip) => {
+                    const active = isChipActive(chip);
+                    return (
                       <button
+                        key={chip}
                         type="button"
-                        className="btn-swap-route"
-                        onClick={handleSwapRoute}
-                        title="Swap locations"
-                        aria-label="Swap locations"
+                        className={`quick-chip ${active ? 'active' : ''}`}
+                        onClick={() => handleToggleQuickNote(chip)}
+                        aria-pressed={active}
                       >
-                        ⇅
+                        {active ? '✓ ' : '+ '}
+                        {chip}
                       </button>
-                    )}
-                  </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
-                  <div className="route-field-group">
-                    <label htmlFor={destinationInputId} className="route-field-label">
-                      {serviceType === 'delivery' ? 'Drop-off' : 'Where are you going?'}
-                    </label>
-                    <div className="route-input-wrap">
-                      <input
-                        id={destinationInputId}
-                        type="text"
-                        value={destination}
-                        onFocus={() => setActiveRouteField('destination')}
-                        onBlur={() => setDestinationTouched(true)}
-                        onChange={(e) => {
-                          setDestination(e.target.value);
-                          if (submissionError) setSubmissionError(null);
-                        }}
-                        placeholder="e.g. Kadjebi Market"
-                        className="route-native-input"
-                        maxLength={120}
-                      />
-                      {destination && (
-                        <button
-                          type="button"
-                          className="route-clear-btn"
-                          onClick={() => setDestination('')}
-                          aria-label="Clear destination"
-                        >
-                          &times;
-                        </button>
-                      )}
+            {orderMode === 'voice' && (
+              <div className="voice-input-drawer">
+                <Suspense
+                  fallback={
+                    <div style={{ padding: '1rem', textAlign: 'center', color: '#475569', fontSize: '0.9rem' }}>
+                      Loading voice recorder...
                     </div>
-                    {destinationTouched && !guidedValidation.destinationValid && (
-                      <span className="route-field-hint">{guidedValidation.destinationHint}</span>
-                    )}
+                  }
+                >
+                  <VoiceRecorder
+                    recorder={voiceRecorder}
+                    serviceType={serviceType}
+                    onSwitchToText={() => {
+                      setOrderMode('type');
+                      setVoiceTouched(false);
+                    }}
+                  />
+                </Suspense>
+                {voiceTouched && (!voiceRecorder.audioBlob || voiceRecorder.isRecording) && (
+                  <div className="voice-validation-hint" role="alert">
+                    {voiceRecorder.isRecording
+                      ? 'Tap "Done" above to finish your voice note before submitting.'
+                      : 'Tap "Tap to Record" above to record your voice request first.'}
                   </div>
-                </div>
+                )}
               </div>
-
-              {recentPlaces.length > 0 && (
-                <div className="quick-chips-row">
-                  {recentPlaces.slice(0, 3).map((place) => (
-                    <button
-                      key={place}
-                      type="button"
-                      className="quick-chip recent-place-chip"
-                      onClick={() => handleSelectRecentPlace(place)}
-                    >
-                      🕒 {place}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <input
-                id={noteInputId}
-                type="text"
-                value={extraNote}
-                onChange={(e) => {
-                  setExtraNote(e.target.value);
-                  if (submissionError) setSubmissionError(null);
-                }}
-                placeholder={
-                  serviceType === 'delivery'
-                    ? 'Note (optional): item, receiver name...'
-                    : 'Note (optional): landmark, 2 people, luggage...'
-                }
-                className="guided-note-input"
-                maxLength={160}
-                aria-label="Optional note"
-              />
-
-              <div className="quick-chips-row" aria-label="Quick note options">
-                {QUICK_NOTE_CHIPS[serviceType].slice(0, 3).map((chip) => {
-                  const active = isChipActive(chip);
-                  return (
-                    <button
-                      key={chip}
-                      type="button"
-                      className={`quick-chip ${active ? 'active' : ''}`}
-                      onClick={() => handleToggleQuickNote(chip)}
-                      aria-pressed={active}
-                    >
-                      {active ? '✓ ' : '+ '}
-                      {chip}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* 3b. Guided Voice Order */}
-          {orderMode === 'voice' && (
-            <div className="voice-input-drawer">
-              <VoiceRecorder
-                recorder={voiceRecorder}
-                serviceType={serviceType}
-                onSwitchToText={() => {
-                  setOrderMode('type');
-                  setVoiceTouched(false);
-                }}
-              />
-              {voiceTouched && (!voiceRecorder.audioBlob || voiceRecorder.isRecording) && (
-                <div className="voice-validation-hint" role="alert">
-                  {voiceRecorder.isRecording
-                    ? 'Tap "Done" above to finish your voice note before submitting.'
-                    : 'Tap "Tap to Record" above to record your voice request first.'}
-                </div>
-              )}
-            </div>
-          )}
+            )}
+          </div>
 
           {/* Offline Queue Banner */}
           {pendingOfflineItems.length > 0 && (
             <div className="offline-queue-banner" role="status">
               <div className="offline-queue-info">
-                <span>📡</span>
+                <span aria-hidden="true">
+                  <i className="fa-solid fa-wifi" />
+                </span>
                 <span>
                   <strong>{pendingOfflineItems.length}</strong> queued offline
                 </span>
@@ -736,8 +777,14 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
 
           {/* Offline Saved Notice */}
           {offlineNotice && (
-            <div className="submission-error-alert" style={{ backgroundColor: '#ECFDF5', borderColor: '#34D399', color: '#065F46' }} role="status">
-              <span className="error-alert-icon" aria-hidden="true">💾</span>
+            <div
+              className="submission-error-alert"
+              style={{ backgroundColor: '#ECFDF5', borderColor: '#34D399', color: '#065F46' }}
+              role="status"
+            >
+              <span className="error-alert-icon" aria-hidden="true">
+                <i className="fa-solid fa-floppy-disk" />
+              </span>
               <div className="error-alert-content">
                 <strong style={{ color: '#065F46' }}>Saved Offline</strong>
                 <p style={{ color: '#047857' }}>{offlineNotice}</p>
@@ -748,9 +795,11 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
           {/* Submission Error Banner */}
           {submissionError && (
             <div className="submission-error-alert" role="alert">
-              <span className="error-alert-icon" aria-hidden="true">⚠️</span>
+              <span className="error-alert-icon" aria-hidden="true">
+                <i className="fa-solid fa-circle-exclamation" />
+              </span>
               <div className="error-alert-content">
-                <strong>Submission Issue</strong>
+                <strong>Could not place request</strong>
                 <p>{submissionError}</p>
               </div>
             </div>
@@ -762,10 +811,7 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
               <div className="dispatch-progress-header">
                 <div className="dispatch-radar-circle">
                   <div className="radar-ripple" />
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M12 2a10 10 0 1 0 10 10" />
-                    <circle cx="12" cy="12" r="3" />
-                  </svg>
+                  <i className="fa-solid fa-satellite-dish" aria-hidden="true" />
                 </div>
                 <div className="dispatch-text-group">
                   <span className="dispatch-title">
@@ -793,28 +839,17 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
             </div>
           )}
 
-          {/* 4. Submit Button */}
+          {/* 5. Submit Button */}
           <div className="submit-row">
             <button
               type="submit"
               disabled={isSubmitting}
-              aria-disabled={!isFormValid || isSubmitting}
               className={`btn-order-ride ${!isFormValid && !isSubmitting ? 'is-incomplete' : ''}`}
-              aria-label={serviceType === 'delivery' ? 'Order Delivery' : 'Order Ride'}
+              aria-label={serviceType === 'delivery' ? 'Book Parcel Delivery' : 'Book Ride'}
               aria-busy={isSubmitting}
             >
               <span className="order-btn-motorcycle" aria-hidden="true">
-                <svg width="36" height="24" viewBox="0 0 48 32" fill="none" stroke="white" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <line x1="2" y1="9" x2="14" y2="9" strokeWidth="2.2" />
-                  <line x1="0" y1="16" x2="16" y2="16" strokeWidth="2.5" />
-                  <line x1="4" y1="23" x2="12" y2="23" strokeWidth="2.2" />
-                  <circle cx="21" cy="22" r="5" strokeWidth="2.5" />
-                  <circle cx="39" cy="22" r="5" strokeWidth="2.5" />
-                  <path d="M21 22l6-4 6 0 6 4" strokeWidth="2.5" />
-                  <path d="M27 18l3-9 5 0" strokeWidth="2.5" />
-                  <circle cx="31" cy="7" r="2.5" fill="white" stroke="none" />
-                  <path d="M30 10l-4 4 6 0" strokeWidth="2.5" />
-                </svg>
+                <i className={`fa-solid ${serviceType === 'delivery' ? 'fa-box' : 'fa-motorcycle'}`} style={{ fontSize: '1.35rem' }} />
               </span>
 
               <span className="order-btn-label">
@@ -824,28 +859,58 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
                     : 'Submitting...'
                   : submissionError
                   ? 'Retry Order'
+                  : isFareReady && fareLookup.amount != null
+                  ? `${serviceType === 'delivery' ? 'Send Parcel' : 'Book Ride'} • GH₵ ${fareLookup.amount.toFixed(2)}`
                   : serviceType === 'delivery'
                   ? 'Order Delivery'
-                  : 'Order Ride'}
+                  : 'Book Ride'}
               </span>
 
               <span className="order-btn-chevron" aria-hidden="true">
-                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="9 18 15 12 9 6" />
-                </svg>
+                <i className="fa-solid fa-chevron-right" />
               </span>
             </button>
           </div>
 
-          {/* 5. Minimal Trust Footer */}
+          {/* 6. Minimal Trust Footer + Support Links */}
           <div className="trust-badge-container">
             <div className="trust-badge-row">
               <span className="trust-shield-icon" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="#0B57D0">
-                  <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-2 16l-4-4 1.41-1.41L10 14.17l6.59-6.59L18 9l-8 8z" />
-                </svg>
+                <i className="fa-solid fa-shield-halved" style={{ color: '#0B57D0' }} />
               </span>
-              <span className="trust-badge-text">Safe &bull; Fast &bull; Reliable</span>
+              <span className="trust-badge-text">No Upfront Payment &bull; Pay Your Rider Directly</span>
+            </div>
+            <div style={{ fontSize: '0.76rem', color: '#64748B', marginTop: '4px', textAlign: 'center' }}>
+              Meyourm &bull; Kadjebi Local Dispatch
+            </div>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '14px',
+                marginTop: '8px',
+                fontSize: '0.82rem',
+                fontWeight: 600
+              }}
+            >
+              <a
+                href={getSupportTelLink()}
+                style={{ color: '#063A9B', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+              >
+                <i className="fa-solid fa-headset" aria-hidden="true" />
+                <span>Call Support ({getSupportPhone()})</span>
+              </a>
+              <span style={{ color: '#CBD5E1' }}>•</span>
+              <a
+                href={getSupportWhatsAppLink('Hello Meyourm Support, I need help booking a ride.')}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: '#15803D', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+              >
+                <i className="fa-brands fa-whatsapp" aria-hidden="true" />
+                <span>WhatsApp Help</span>
+              </a>
             </div>
           </div>
 

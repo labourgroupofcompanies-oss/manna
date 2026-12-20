@@ -55,7 +55,9 @@ export class ErrorBoundary extends React.Component<
               border: '1px solid #E2E8F0'
             }}
           >
-            <div style={{ fontSize: '2.2rem', marginBottom: '10px' }}>⚠️</div>
+            <div style={{ fontSize: '2.2rem', marginBottom: '10px', color: '#D97706' }} aria-hidden="true">
+              <i className="fa-solid fa-circle-exclamation" />
+            </div>
             <h2 style={{ margin: '0 0 8px', color: '#0F172A', fontSize: '1.25rem' }}>
               Something went wrong
             </h2>

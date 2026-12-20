@@ -194,14 +194,12 @@ export const useVoiceRecorder = (): UseVoiceRecorderReturn => {
     } catch (err: unknown) {
       cleanupMediaResources();
       const error = err as { name?: string; message?: string };
-      let errorMessage = 'Could not access microphone.';
+      let errorMessage = 'We could not access your microphone. Please try again or type your request instead.';
 
       if (error?.name === 'NotAllowedError' || error?.name === 'PermissionDeniedError') {
-        errorMessage = 'Microphone permission was denied. Please allow microphone access in your browser or switch to "Type Order".';
+        errorMessage = 'Microphone access was blocked. Please allow microphone permission in your browser, or type your request instead.';
       } else if (error?.name === 'NotFoundError' || error?.name === 'DevicesNotFoundError') {
-        errorMessage = 'No microphone was found on this device. Please use "Type Order" instead.';
-      } else if (error?.message) {
-        errorMessage = error.message;
+        errorMessage = 'We could not find a microphone on this device. Please type your request instead.';
       }
 
       setState((prev) => ({

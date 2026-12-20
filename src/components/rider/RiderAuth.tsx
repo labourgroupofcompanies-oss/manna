@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { riderService, pushNotificationService } from '../../services';
-import { validateGhanaPhone, STATIONS_BY_ZONE } from '../../utils';
+import { validateGhanaPhone, STATIONS_BY_ZONE, getSupportPhone, getSupportTelLink, getSupportWhatsAppLink } from '../../utils';
 import type { RiderProfile, RiderRegistrationPayload, RiderLoginPayload } from '../../types';
 import { LivePhotoGuide } from './LivePhotoGuide';
 import './RiderAuth.css';
@@ -230,10 +230,8 @@ export const RiderAuth: React.FC<RiderAuthProps> = ({ onAuthSuccess }) => {
     return (
       <div className="rider-auth-box">
         <div className="reg-success-view">
-          <div className="success-check-circle">
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="20 6 9 17 4 12" />
-            </svg>
+          <div className="success-check-circle" aria-hidden="true">
+            <i className="fa-solid fa-check" style={{ fontSize: '1.5rem' }} />
           </div>
           <h2 className="auth-title">Account Created</h2>
           <p className="auth-subtitle">
@@ -365,7 +363,7 @@ export const RiderAuth: React.FC<RiderAuthProps> = ({ onAuthSuccess }) => {
                 onClick={() => setShowNewPassword(!showNewPassword)}
                 aria-label={showNewPassword ? 'Hide password' : 'Show password'}
               >
-                {showNewPassword ? 'Hide' : 'Show'}
+                <i className={`fa-solid ${showNewPassword ? 'fa-eye-slash' : 'fa-eye'}`} aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -503,17 +501,7 @@ export const RiderAuth: React.FC<RiderAuthProps> = ({ onAuthSuccess }) => {
                 onClick={() => setShowLoginPassword(!showLoginPassword)}
                 aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
               >
-                {showLoginPassword ? (
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
-                    <line x1="1" y1="1" x2="23" y2="23" />
-                  </svg>
-                ) : (
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                    <circle cx="12" cy="12" r="3" />
-                  </svg>
-                )}
+                <i className={`fa-solid ${showLoginPassword ? 'fa-eye-slash' : 'fa-eye'}`} aria-hidden="true" />
               </button>
             </div>
             <button
@@ -620,17 +608,7 @@ export const RiderAuth: React.FC<RiderAuthProps> = ({ onAuthSuccess }) => {
                 onClick={() => setShowRegPassword(!showRegPassword)}
                 aria-label={showRegPassword ? 'Hide password' : 'Show password'}
               >
-                {showRegPassword ? (
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
-                    <line x1="1" y1="1" x2="23" y2="23" />
-                  </svg>
-                ) : (
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                    <circle cx="12" cy="12" r="3" />
-                  </svg>
-                )}
+                <i className={`fa-solid ${showRegPassword ? 'fa-eye-slash' : 'fa-eye'}`} aria-hidden="true" />
               </button>
             </div>
           </div>
@@ -723,9 +701,7 @@ export const RiderAuth: React.FC<RiderAuthProps> = ({ onAuthSuccess }) => {
                 <div className="photo-confirmed-avatar-wrap">
                   <img src={photoPreviewUrl} alt="Rider Profile" className="photo-confirmed-avatar" />
                   <div className="photo-confirmed-check" title="Live Photo Verified">
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3">
-                      <polyline points="20 6 9 17 4 12" />
-                    </svg>
+                    <i className="fa-solid fa-check" aria-hidden="true" style={{ fontSize: '0.75rem' }} />
                   </div>
                 </div>
                 <div className="photo-confirmed-details">
@@ -752,16 +728,13 @@ export const RiderAuth: React.FC<RiderAuthProps> = ({ onAuthSuccess }) => {
                   }
                 }}
               >
-                <div className="camera-icon-badge">
-                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-                    <circle cx="12" cy="13" r="4" />
-                  </svg>
+                <div className="camera-icon-badge" aria-hidden="true">
+                  <i className="fa-solid fa-camera" style={{ fontSize: '1.2rem' }} />
                 </div>
                 <div>
                   <p className="live-photo-trigger-title">Take Live Guided Photo</p>
                   <p className="live-photo-trigger-hint">
-                    The app will guide you with a framing oval and lighting check for a clear, trusted photo.
+                    Your photo is only shown to passengers after you accept their ride so they can recognize you safely.
                   </p>
                 </div>
               </div>
@@ -789,6 +762,34 @@ export const RiderAuth: React.FC<RiderAuthProps> = ({ onAuthSuccess }) => {
               Sign in
             </button>
           </p>
+
+          <div
+            style={{
+              marginTop: '12px',
+              paddingTop: '12px',
+              borderTop: '1px solid #E2E8F0',
+              textAlign: 'center',
+              fontSize: '0.78rem',
+              color: '#64748B'
+            }}
+          >
+            <div>Meyourm Rider Support &bull; Kadjebi</div>
+            <div style={{ display: 'flex', justifyContent: 'center', gap: '12px', marginTop: '4px', fontWeight: 600 }}>
+              <a href={getSupportTelLink()} style={{ color: '#063A9B', textDecoration: 'none' }}>
+                <i className="fa-solid fa-phone" aria-hidden="true" style={{ marginRight: '4px' }} />
+                {getSupportPhone()}
+              </a>
+              <a
+                href={getSupportWhatsAppLink('Hello Meyourm Support, I have a question about registering as a rider.')}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: '#15803D', textDecoration: 'none' }}
+              >
+                <i className="fa-brands fa-whatsapp" aria-hidden="true" style={{ marginRight: '4px' }} />
+                WhatsApp Support
+              </a>
+            </div>
+          </div>
         </form>
       )}
 

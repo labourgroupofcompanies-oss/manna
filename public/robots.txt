@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Allow: /rider
+Allow: /track
+Disallow: /portal
+Disallow: /portal/
+
+Sitemap: /sitemap.xml

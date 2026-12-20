@@ -28,8 +28,12 @@ export interface Order {
   orderReference: string;
   customerPhone: string;
   orderType: OrderType;
+  serviceType?: 'ride' | 'delivery';
   requestDescription?: string | null;
   pickupStation?: string | null;
+  pickupArea?: string | null;
+  dropoffArea?: string | null;
+  fareAmount?: number | null;
   voiceRecordingPath?: string | null;
   customerComment?: string | null;
   voiceNote?: OrderVoiceNote;
@@ -61,8 +65,12 @@ export interface Order {
 export interface SubmitOrderPayload {
   customerPhone: string;
   orderType: OrderType;
+  serviceType?: 'ride' | 'delivery';
   orderDescription?: string;
   pickupStation?: string;
+  pickupArea?: string;
+  dropoffArea?: string;
+  fareAmount?: number;
   audioFile?: Blob;
   durationSeconds?: number;
 }

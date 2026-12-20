@@ -70,12 +70,12 @@ export function validateGhanaPhone(phone: string): PhoneValidationResult {
     if (normalized.length < 10) {
       return {
         isValid: false,
-        error: `Incomplete phone number (${normalized.length}/10 digits). Example: 0245660622`
+        error: 'Please enter all 10 digits of your Ghana phone number (for example, 024 566 0622).'
       };
     }
     return {
       isValid: false,
-      error: 'Invalid format. Use a 10-digit Ghana number like 0245660622'
+      error: 'Please enter a valid 10-digit Ghana phone number (for example, 024 566 0622).'
     };
   }
 
@@ -90,7 +90,7 @@ export function validateGhanaPhone(phone: string): PhoneValidationResult {
   if (!validPrefixes.includes(prefix)) {
     return {
       isValid: false,
-      error: `Unknown network prefix "${prefix}". Please verify your number.`
+      error: "That doesn't look like a valid Ghana phone number. Please check and try again."
     };
   }
 

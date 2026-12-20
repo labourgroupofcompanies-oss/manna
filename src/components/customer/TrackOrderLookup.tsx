@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import type { Order } from '../../types';
 import { orderService } from '../../services';
-import { validateGhanaPhone } from '../../utils';
+import { validateGhanaPhone, toFriendlyErrorMessage } from '../../utils';
 import './TrackOrderLookup.css';
 
 interface TrackOrderLookupProps {
@@ -68,7 +68,11 @@ export const TrackOrderLookup: React.FC<TrackOrderLookupProps> = ({
   const executeSearch = async (searchTerm: string, mode: 'ref' | 'phone') => {
     const term = searchTerm.trim();
     if (!term) {
-      setSearchError(mode === 'ref' ? 'Please enter your order reference (e.g. OKD-ABC123)' : 'Please enter your phone number');
+      setSearchError(
+        mode === 'ref'
+          ? 'Please enter your order code (for example, OKD-ABC123).'
+          : 'Please enter your phone number to find your ride.'
+      );
       return;
     }
 
@@ -91,12 +95,17 @@ export const TrackOrderLookup: React.FC<TrackOrderLookupProps> = ({
         if (res.success && res.order) {
           onSelectOrder(res.order);
         } else {
-          setSearchError(res.error || `No order found for reference "${term}".`);
+          setSearchError(
+            toFriendlyErrorMessage(
+              res.error,
+              "We couldn't find that ride. Please double-check your code and try again."
+            )
+          );
         }
       } else {
         const phoneCheck = validateGhanaPhone(term);
         if (!phoneCheck.isValid) {
-          setSearchError('Please enter a valid 10-digit Ghanaian phone number (e.g. 0245660622)');
+          setSearchError('Please enter a valid 10-digit Ghana phone number (for example, 024 566 0622).');
           setIsSearching(false);
           return;
         }
@@ -110,12 +119,18 @@ export const TrackOrderLookup: React.FC<TrackOrderLookupProps> = ({
             setPhoneOrders(res.orders);
           }
         } else {
-          setSearchError(res.error || `No orders found for phone number ${term}.`);
+          setSearchError(
+            toFriendlyErrorMessage(
+              res.error,
+              "We couldn't find any rides for this phone number yet."
+            )
+          );
         }
       }
     } catch (err: unknown) {
-      const error = err as Error;
-      setSearchError(error.message || 'Error looking up your order.');
+      setSearchError(
+        toFriendlyErrorMessage(err, 'We had trouble checking your ride right now. Please try again.')
+      );
     } finally {
       setIsSearching(false);
     }
@@ -132,10 +147,7 @@ export const TrackOrderLookup: React.FC<TrackOrderLookupProps> = ({
       <div className="track-lookup-card">
         <div className="lookup-header">
           <div className="lookup-icon-wrap" aria-hidden="true">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="11" cy="11" r="8" />
-              <line x1="21" y1="21" x2="16.65" y2="16.65" />
-            </svg>
+            <i className="fa-solid fa-magnifying-glass" style={{ fontSize: '1.25rem' }} />
           </div>
           <div className="lookup-text-group">
             <h2 className="lookup-title">Track Your Ride</h2>
@@ -201,7 +213,8 @@ export const TrackOrderLookup: React.FC<TrackOrderLookupProps> = ({
 
           {searchError && (
             <div className="lookup-error-banner" role="alert">
-              <span>⚠️ {searchError}</span>
+              <i className="fa-solid fa-circle-info" aria-hidden="true" style={{ marginRight: '8px' }} />
+              <span>{searchError}</span>
             </div>
           )}
         </form>
@@ -222,7 +235,14 @@ export const TrackOrderLookup: React.FC<TrackOrderLookupProps> = ({
                 <div className="order-row-main">
                   <div className="order-row-ref">{ord.orderReference}</div>
                   <div className="order-row-desc">
-                    {ord.orderType === 'voice' ? '🎙️ Voice Note Order' : ord.requestDescription || 'Text Ride Request'}
+                    {ord.orderType === 'voice' ? (
+                      <>
+                        <i className="fa-solid fa-microphone" aria-hidden="true" style={{ marginRight: '6px' }} />
+                        Voice Note Order
+                      </>
+                    ) : (
+                      ord.requestDescription || 'Text Ride Request'
+                    )}
                   </div>
                   <div className="order-row-date">
                     {new Date(ord.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric' })} at{' '}
@@ -267,7 +287,17 @@ export const TrackOrderLookup: React.FC<TrackOrderLookupProps> = ({
                 </div>
                 <div className="pill-bottom">
                   <span className="pill-type">
-                    {ord.orderType === 'voice' ? '🎙️ Voice' : '📝 Text'}
+                    {ord.orderType === 'voice' ? (
+                      <>
+                        <i className="fa-solid fa-microphone" aria-hidden="true" style={{ marginRight: '4px' }} />
+                        Voice
+                      </>
+                    ) : (
+                      <>
+                        <i className="fa-solid fa-file-lines" aria-hidden="true" style={{ marginRight: '4px' }} />
+                        Text
+                      </>
+                    )}
                   </span>
                   <span className="pill-time">
                     {new Date(ord.createdAt).toLocaleDateString([], { month: 'short', day: 'numeric' })}

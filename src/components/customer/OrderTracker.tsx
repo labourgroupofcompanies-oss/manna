@@ -6,7 +6,11 @@ import {
   getRiderInitials,
   getCurrentDispatchWave,
   getWaveStatusText,
-  matchStation
+  matchStation,
+  toFriendlyErrorMessage,
+  getSupportPhone,
+  getSupportTelLink,
+  getSupportWhatsAppLink
 } from '../../utils';
 import './OrderTracker.css';
 
@@ -38,6 +42,29 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
     return perm === 'granted' ? 'granted' : perm === 'denied' ? 'denied' : 'prompt';
   });
   const [isReAlerting, setIsReAlerting] = useState(false);
+  const [waitSeconds, setWaitSeconds] = useState<number>(() => {
+    const createdMs = new Date(initialOrder.createdAt).getTime();
+    if (!Number.isFinite(createdMs)) return 0;
+    return Math.max(0, Math.floor((Date.now() - createdMs) / 1000));
+  });
+
+  // Track elapsed wait time while order is still pending (shows helpful support prompt after 2 min)
+  useEffect(() => {
+    if (currentOrder.status !== 'pending') {
+      setWaitSeconds(0);
+      return;
+    }
+
+    const updateElapsed = () => {
+      const createdMs = new Date(currentOrder.createdAt).getTime();
+      if (!Number.isFinite(createdMs)) return;
+      setWaitSeconds(Math.max(0, Math.floor((Date.now() - createdMs) / 1000)));
+    };
+
+    updateElapsed();
+    const id = setInterval(updateElapsed, 5000);
+    return () => clearInterval(id);
+  }, [currentOrder.status, currentOrder.createdAt]);
 
   // Completed ride Rating & Complaint states
   const [savedRating, setSavedRating] = useState<{ rating: number; reviewNote?: string } | null>(
@@ -104,7 +131,9 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
       if (res.success) {
         setSavedRating({ rating: selectedStars, reviewNote: reviewNote.trim() || undefined });
       } else {
-        setRatingError(res.error || 'Could not submit rating.');
+        setRatingError(
+          toFriendlyErrorMessage(res.error, 'We could not save your rating right now. Please try again.')
+        );
       }
     } finally {
       setIsSubmittingRating(false);
@@ -131,7 +160,9 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
         });
         setShowComplaintForm(false);
       } else {
-        setComplaintError(res.error || 'Could not submit complaint.');
+        setComplaintError(
+          toFriendlyErrorMessage(res.error, 'We could not send your report right now. Please try again.')
+        );
       }
     } finally {
       setIsSubmittingComplaint(false);
@@ -167,6 +198,7 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
               bookingToken: token,
               orderId: currentOrder.id,
               orderType: currentOrder.orderType,
+              serviceType: currentOrder.serviceType,
               customerPhone: currentOrder.customerPhone,
               orderDescription: currentOrder.requestDescription,
               pickupStation: resolvedPickupStation,
@@ -187,6 +219,7 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
     currentOrder.bookingToken,
     currentOrder.id,
     currentOrder.orderType,
+    currentOrder.serviceType,
     currentOrder.customerPhone,
     currentOrder.requestDescription,
     resolvedPickupStation
@@ -218,6 +251,7 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
         bookingToken: token,
         orderId: currentOrder.id,
         orderType: currentOrder.orderType,
+        serviceType: currentOrder.serviceType,
         customerPhone: currentOrder.customerPhone,
         orderDescription: currentOrder.requestDescription
       });
@@ -362,11 +396,14 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
         if (onOrderUpdated) onOrderUpdated(updated);
         setCancelModalOpen(false);
       } else {
-        setCancelError(res.error || 'Failed to cancel order.');
+        setCancelError(
+          toFriendlyErrorMessage(res.error, 'We could not cancel your ride right now. Please try again.')
+        );
       }
     } catch (err: unknown) {
-      const error = err as Error;
-      setCancelError(error.message || 'Error cancelling order.');
+      setCancelError(
+        toFriendlyErrorMessage(err, 'We could not cancel your ride right now. Please try again.')
+      );
     } finally {
       setIsCancelling(false);
     }
@@ -434,9 +471,7 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
             title="Refresh status"
             aria-label="Refresh status"
           >
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
-            </svg>
+            <i className="fa-solid fa-rotate-right" aria-hidden="true" />
           </button>
         </div>
 
@@ -467,7 +502,9 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
             currentOrder.status === 'accepted') && (
             <div className="tracker-push-alert-banner">
               <div className="push-banner-prompt">
-                <span className="push-bell-icon" aria-hidden="true">🔔</span>
+                <span className="push-bell-icon" aria-hidden="true">
+                  <i className="fa-solid fa-bell" />
+                </span>
                 <span className="push-prompt-label">Get phone alerts when your rider arrives</span>
                 <button
                   type="button"
@@ -517,6 +554,86 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
         </div>
       )}
 
+      {/* 2b. Helpful Wait-Timeout Prompt (Shown if pending for 2+ minutes) */}
+      {currentOrder.status === 'pending' && waitSeconds >= 120 && (
+        <div
+          role="status"
+          style={{
+            background: '#FFFBEB',
+            border: '1px solid #FDE68A',
+            borderRadius: '14px',
+            padding: '14px 16px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
+            <i
+              className="fa-solid fa-clock"
+              aria-hidden="true"
+              style={{ color: '#D97706', marginTop: '3px', fontSize: '1rem' }}
+            />
+            <div>
+              <strong style={{ display: 'block', color: '#92400E', fontSize: '0.92rem' }}>
+                Taking a little longer than usual
+              </strong>
+              <p style={{ margin: '3px 0 0', color: '#78350F', fontSize: '0.84rem', lineHeight: 1.4 }}>
+                Riders may be busy right now. You can re-alert nearby riders or contact Meyourm Support to arrange a rider for you.
+              </p>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <a
+              href={getSupportTelLink()}
+              style={{
+                flex: 1,
+                minWidth: '120px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px',
+                padding: '9px 12px',
+                borderRadius: '10px',
+                background: '#063A9B',
+                color: '#FFFFFF',
+                fontWeight: 700,
+                fontSize: '0.84rem',
+                textDecoration: 'none'
+              }}
+            >
+              <i className="fa-solid fa-phone" aria-hidden="true" />
+              <span>Call {getSupportPhone()}</span>
+            </a>
+            <a
+              href={getSupportWhatsAppLink(
+                `Hello Meyourm Support, I am waiting for a rider for order ${currentOrder.orderReference} (${currentOrder.pickupArea || 'Pickup'} → ${currentOrder.dropoffArea || 'Destination'}).`
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                flex: 1,
+                minWidth: '130px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: '6px',
+                padding: '9px 12px',
+                borderRadius: '10px',
+                background: '#16A34A',
+                color: '#FFFFFF',
+                fontWeight: 700,
+                fontSize: '0.84rem',
+                textDecoration: 'none'
+              }}
+            >
+              <i className="fa-brands fa-whatsapp" aria-hidden="true" />
+              <span>WhatsApp Support</span>
+            </a>
+          </div>
+        </div>
+      )}
+
       {/* 3. Assigned Rider Card (Shown once a rider accepts) */}
       {(currentOrder.status === 'accepted' || currentOrder.riderName) && (
         <div className="tracker-rider-card">
@@ -543,17 +660,23 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
             <div className="rider-info-group">
               <div className="rider-name-row">
                 <h3 className="rider-name">{currentOrder.riderName || 'Assigned Rider'}</h3>
-                <span className="rider-verified-badge">✓ Verified</span>
+                <span className="rider-verified-badge">
+                  <i className="fa-solid fa-circle-check" aria-hidden="true" style={{ marginRight: '4px' }} />
+                  Verified
+                </span>
               </div>
               <div className="rider-rating-meta-row">
                 <span className="rider-rating-badge">
-                  ★{' '}
+                  <i className="fa-solid fa-star" aria-hidden="true" style={{ marginRight: '4px' }} />
                   {riderRating.averageRating !== null && riderRating.totalRatings > 0
                     ? `${riderRating.averageRating.toFixed(1)} (${riderRating.totalRatings})`
                     : 'New rider'}
                 </span>
                 {currentOrder.operatingArea && (
-                  <span className="rider-area-text">📍 {currentOrder.operatingArea}</span>
+                  <span className="rider-area-text">
+                    <i className="fa-solid fa-location-dot" aria-hidden="true" style={{ marginRight: '4px' }} />
+                    {currentOrder.operatingArea}
+                  </span>
                 )}
               </div>
             </div>
@@ -561,7 +684,9 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
 
           {(currentOrder.motorcycleReg || currentOrder.motorcycleModel) && (
             <div className="rider-bike-row">
-              <span className="bike-icon">🏍️</span>
+              <span className="bike-icon" aria-hidden="true">
+                <i className="fa-solid fa-motorcycle" />
+              </span>
               <div className="bike-details">
                 <span className="bike-model">
                   {currentOrder.motorcycleColour && `${currentOrder.motorcycleColour} `}
@@ -580,9 +705,7 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
                 href={`tel:${currentOrder.riderPhone}`}
                 className="btn-rider-action btn-rider-call"
               >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M6.62 10.79a15.053 15.053 0 006.59 6.59l2.2-2.2a1 1 0 011.02-.24c1.12.37 2.33.57 3.57.57a1 1 0 011 1V20a1 1 0 01-1 1A17 17 0 013 4a1 1 0 011-1h3.5a1 1 0 011 1c0 1.25.2 2.45.57 3.57a1 1 0 01-.25 1.02l-2.2 2.2z" />
-                </svg>
+                <i className="fa-solid fa-phone" aria-hidden="true" />
                 <span>Call Rider</span>
               </a>
 
@@ -592,7 +715,8 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
                 rel="noopener noreferrer"
                 className="btn-rider-action btn-rider-wa"
               >
-                <span>💬 WhatsApp</span>
+                <i className="fa-brands fa-whatsapp" aria-hidden="true" />
+                <span>WhatsApp</span>
               </a>
             </div>
           )}
@@ -616,7 +740,24 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
               </button>
             </div>
           </div>
+          {currentOrder.fareAmount != null && (
+            <div className="tracker-fare-pill">
+              <span className="tracker-fare-label">Fare</span>
+              <span className="tracker-fare-value">GH₵ {Number(currentOrder.fareAmount).toFixed(2)}</span>
+            </div>
+          )}
         </div>
+
+        {(currentOrder.pickupArea || currentOrder.dropoffArea) && (
+          <div className="tracker-route-strip">
+            <span className="tracker-route-icon" aria-hidden="true">
+              <i className="fa-solid fa-location-dot" />
+            </span>
+            <span className="tracker-route-text">
+              {currentOrder.pickupArea || 'Pickup'} → {currentOrder.dropoffArea || 'Destination'}
+            </span>
+          </div>
+        )}
 
         {/* Voice Note Audio Player */}
         {currentOrder.orderType === 'voice' && (resolvedAudioUrl || currentOrder.voiceRecordingPath) && (
@@ -715,7 +856,10 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
 
           {savedComplaint ? (
             <div className="complaint-submitted-box" role="status">
-              <strong>✓ Complaint Received ({savedComplaint.disputeReference})</strong>
+              <strong>
+                <i className="fa-solid fa-circle-check" aria-hidden="true" style={{ marginRight: '6px' }} />
+                Complaint Received ({savedComplaint.disputeReference})
+              </strong>
               <p>Our support team will review your report.</p>
             </div>
           ) : !showComplaintForm ? (
@@ -809,6 +953,47 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
             Book Another Ride
           </button>
         )}
+      </div>
+
+      {/* 5b. Always-Available Support Strip */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '10px',
+          flexWrap: 'wrap',
+          padding: '12px 14px',
+          borderRadius: '12px',
+          background: '#F8FAFC',
+          border: '1px solid #E2E8F0',
+          fontSize: '0.84rem'
+        }}
+      >
+        <span style={{ color: '#475569', fontWeight: 600 }}>
+          <i className="fa-solid fa-headset" aria-hidden="true" style={{ marginRight: '6px', color: '#063A9B' }} />
+          Need help with this ride?
+        </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', fontWeight: 700 }}>
+          <a
+            href={getSupportTelLink()}
+            style={{ color: '#063A9B', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+          >
+            <i className="fa-solid fa-phone" aria-hidden="true" />
+            <span>Call {getSupportPhone()}</span>
+          </a>
+          <a
+            href={getSupportWhatsAppLink(
+              `Hello Meyourm Support, I need help with order ${currentOrder.orderReference}.`
+            )}
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{ color: '#15803D', textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+          >
+            <i className="fa-brands fa-whatsapp" aria-hidden="true" />
+            <span>WhatsApp</span>
+          </a>
+        </div>
       </div>
 
       {/* 6. Cancel Confirmation Modal */}

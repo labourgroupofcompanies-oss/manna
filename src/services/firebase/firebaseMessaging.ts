@@ -1,5 +1,5 @@
-import { initializeApp, getApps, getApp, type FirebaseApp } from 'firebase/app';
-import { getMessaging, getToken, onMessage, isSupported, type Messaging } from 'firebase/messaging';
+import type { FirebaseApp } from 'firebase/app';
+import type { Messaging } from 'firebase/messaging';
 import { firebaseConfig, isFirebaseConfigured } from './firebaseConfig';
 import type { PushNotificationPayload, NotificationPermissionState } from '../../types';
 
@@ -15,7 +15,9 @@ export async function checkMessagingSupport(): Promise<boolean> {
   if (!('serviceWorker' in navigator) || !('Notification' in window)) return false;
 
   if (messagingSupportedPromise === null) {
-    messagingSupportedPromise = isSupported().catch(() => false);
+    messagingSupportedPromise = import('firebase/messaging')
+      .then((mod) => mod.isSupported())
+      .catch(() => false);
   }
   return messagingSupportedPromise;
 }
@@ -31,10 +33,11 @@ export function getNotificationPermissionState(): NotificationPermissionState {
 }
 
 /**
- * Initialize or get Firebase App
+ * Initialize or get Firebase App (dynamically loads firebase/app on demand)
  */
-export function getFirebaseApp(): FirebaseApp {
+export async function getFirebaseApp(): Promise<FirebaseApp> {
   if (!firebaseAppInstance) {
+    const { initializeApp, getApps, getApp } = await import('firebase/app');
     if (getApps().length > 0) {
       firebaseAppInstance = getApp();
     } else {
@@ -45,7 +48,7 @@ export function getFirebaseApp(): FirebaseApp {
 }
 
 /**
- * Initialize or get Firebase Messaging instance
+ * Initialize or get Firebase Messaging instance (dynamically loads firebase/messaging on demand)
  */
 export async function getFirebaseMessaging(): Promise<Messaging | null> {
   const supported = await checkMessagingSupport();
@@ -55,7 +58,10 @@ export async function getFirebaseMessaging(): Promise<Messaging | null> {
 
   if (!messagingInstance) {
     try {
-      const app = getFirebaseApp();
+      const [app, { getMessaging }] = await Promise.all([
+        getFirebaseApp(),
+        import('firebase/messaging')
+      ]);
       messagingInstance = getMessaging(app);
     } catch (err) {
       console.warn('[FirebaseMessaging] Initialization warning:', err);
@@ -152,6 +158,7 @@ export async function getFcmToken(): Promise<string | null> {
       tokenOptions.vapidKey = vapidKey.trim();
     }
 
+    const { getToken } = await import('firebase/messaging');
     const token = await getToken(messaging, tokenOptions);
     if (!token) {
       console.warn('[FirebaseMessaging] FCM returned an empty registration token.');
@@ -282,39 +289,71 @@ export function displayNativeNotification(payload: PushNotificationPayload): voi
 }
 
 /**
- * Listen for foreground FCM push messages
+ * Listen for foreground FCM push messages.
+ * Skips loading Firebase SDK on initial load unless Firebase is configured and
+ * the user has already granted notification permission.
  */
 export function onForegroundMessage(
   callback: (payload: PushNotificationPayload) => void
 ): () => void {
+  if (typeof window === 'undefined') return () => {};
+  if (!isFirebaseConfigured()) return () => {};
+  if (getNotificationPermissionState() !== 'granted') return () => {};
+
   let unsubscribeFn: (() => void) | null = null;
+  let cancelled = false;
 
-  getFirebaseMessaging().then((messaging) => {
-    if (!messaging) return;
+  const attachListener = () => {
+    if (cancelled) return;
+    Promise.all([getFirebaseMessaging(), import('firebase/messaging')]).then(
+      ([messaging, { onMessage }]) => {
+        if (cancelled || !messaging) return;
 
-    unsubscribeFn = onMessage(messaging, (payload) => {
-      const parsed: PushNotificationPayload = {
-        title: payload.notification?.title || payload.data?.title || 'Meyourm',
-        body: payload.notification?.body || payload.data?.body || '',
-        icon: payload.notification?.icon || payload.data?.icon || '/icons/notification-icon.png',
-        clickAction: payload.data?.click_action,
-        orderReference: payload.data?.orderReference,
-        data: payload.data as Record<string, string>
-      };
+        unsubscribeFn = onMessage(messaging, (payload) => {
+          const parsed: PushNotificationPayload = {
+            title: payload.notification?.title || payload.data?.title || 'Meyourm',
+            body: payload.notification?.body || payload.data?.body || '',
+            icon: payload.notification?.icon || payload.data?.icon || '/icons/notification-icon.png',
+            clickAction: payload.data?.click_action,
+            orderReference: payload.data?.orderReference,
+            data: payload.data as Record<string, string>
+          };
 
-      // Play audio chime
-      playNotificationChime(parsed.orderReference ? 'ride' : 'order');
+          // Play audio chime
+          playNotificationChime(parsed.orderReference ? 'ride' : 'order');
 
-      // If document is hidden/backgrounded, display native notification
-      if (typeof document !== 'undefined' && document.hidden) {
-        displayNativeNotification(parsed);
+          // If document is hidden/backgrounded, display native notification
+          if (typeof document !== 'undefined' && document.hidden) {
+            displayNativeNotification(parsed);
+          }
+
+          callback(parsed);
+        });
       }
+    );
+  };
 
-      callback(parsed);
-    });
-  });
+  const win = window as Window & {
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    cancelIdleCallback?: (id: number) => void;
+  };
+  let idleId: number | undefined;
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+
+  if (typeof win.requestIdleCallback === 'function') {
+    idleId = win.requestIdleCallback(attachListener, { timeout: 2500 });
+  } else {
+    timeoutId = setTimeout(attachListener, 1200);
+  }
 
   return () => {
+    cancelled = true;
+    if (idleId !== undefined && typeof win.cancelIdleCallback === 'function') {
+      win.cancelIdleCallback(idleId);
+    }
+    if (timeoutId !== undefined) {
+      clearTimeout(timeoutId);
+    }
     if (unsubscribeFn) {
       unsubscribeFn();
     }

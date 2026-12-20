@@ -1,4 +1,5 @@
 import { supabase, isSupabaseConfigured } from '../supabase';
+import { toFriendlyErrorMessage } from '../../utils';
 import type {
   AdminUser,
   AdminOverviewStats,
@@ -150,7 +151,7 @@ export const adminService = {
     if (!isSupabaseConfigured || !supabase) {
       return {
         success: false,
-        error: 'Backend is not configured. Please set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.'
+        error: 'Sign-in is temporarily unavailable. Please try again shortly.'
       };
     }
 
@@ -259,6 +260,49 @@ export const adminService = {
   async logoutAdmin(): Promise<void> {
     if (supabase) {
       await supabase.auth.signOut();
+    }
+  },
+
+  /**
+   * Request a Supabase email password-reset link for an administrator.
+   * Always resolves as success to prevent account enumeration.
+   */
+  async requestAdminPasswordReset(email: string): Promise<{ success: boolean }> {
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!isSupabaseConfigured || !supabase || !cleanEmail) {
+      return { success: true };
+    }
+    try {
+      const redirectTo =
+        typeof window !== 'undefined' ? `${window.location.origin}/portal/login?mode=recovery` : undefined;
+      await supabase.auth.resetPasswordForEmail(cleanEmail, { redirectTo });
+    } catch {
+      // Intentionally silent — identical response for every email
+    }
+    return { success: true };
+  },
+
+  /**
+   * Complete administrator password recovery after clicking the emailed reset link
+   */
+  async completeAdminPasswordReset(newPassword: string): Promise<{ success: boolean; error?: string }> {
+    if (!isSupabaseConfigured || !supabase) {
+      return { success: false, error: 'Service is temporarily unavailable. Please try again shortly.' };
+    }
+    if (!newPassword || newPassword.length < 6) {
+      return { success: false, error: 'Password must be at least 6 characters.' };
+    }
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) {
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(error, 'We could not update your password. Your reset link may have expired.')
+        };
+      }
+      return { success: true };
+    } catch {
+      return { success: false, error: 'We could not update your password. Please try again.' };
     }
   },
 
@@ -795,6 +839,7 @@ export const adminService = {
               profilePhotoPath: (r.profile_photo_path as string) || null,
               profilePhotoUrl: photoUrl,
               isAvailable: Boolean(r.is_available),
+              canDeliverParcels: Boolean(r.can_deliver_parcels),
               verificationStatus: ((r.verification_status as string) || 'pending') as RiderVerificationStatus,
               verificationSubmittedAt: (r.verification_submitted_at as string) || null,
               verifiedAt: (r.verified_at as string) || null,
@@ -857,6 +902,7 @@ export const adminService = {
           profilePhotoPath: r.profile_photo_path,
           profilePhotoUrl: photoUrl,
           isAvailable: r.is_available,
+          canDeliverParcels: Boolean((r as Record<string, unknown>).can_deliver_parcels),
           verificationStatus: (r.verification_status || 'pending') as RiderVerificationStatus,
           verificationSubmittedAt: r.verification_submitted_at,
           verifiedAt: r.verified_at,
@@ -936,6 +982,74 @@ export const adminService = {
     } catch (err: unknown) {
       const error = err as Error;
       return { success: false, error: error.message };
+    }
+  },
+
+  /**
+   * Grant or revoke a rider's permission to accept parcel delivery orders
+   */
+  async setRiderParcelEligibility(
+    riderId: string,
+    canDeliverParcels: boolean
+  ): Promise<{ success: boolean; error?: string }> {
+    if (!isSupabaseConfigured || !supabase) {
+      return { success: false, error: 'Service is temporarily unavailable. Please try again shortly.' };
+    }
+
+    try {
+      // 1. Try admin RPC first
+      const { data: rpcRes, error: rpcErr } = await supabase.rpc(
+        'admin_set_rider_parcel_eligibility',
+        {
+          p_rider_id: riderId,
+          p_can_deliver_parcels: canDeliverParcels
+        }
+      );
+
+      if (!rpcErr && rpcRes?.success) {
+        await this.logAdminAction(
+          canDeliverParcels ? 'rider_parcel_approved' : 'rider_parcel_revoked',
+          'rider',
+          riderId,
+          null,
+          { canDeliverParcels }
+        );
+        return { success: true };
+      }
+
+      // 2. Direct fallback update
+      const { error } = await supabase
+        .from('riders')
+        .update({
+          can_deliver_parcels: canDeliverParcels,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', riderId);
+
+      if (error) {
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(
+            error,
+            'Could not update parcel permission. Make sure the latest database migration has been applied.'
+          )
+        };
+      }
+
+      await this.logAdminAction(
+        canDeliverParcels ? 'rider_parcel_approved' : 'rider_parcel_revoked',
+        'rider',
+        riderId,
+        null,
+        { canDeliverParcels }
+      );
+
+      return { success: true };
+    } catch (err: unknown) {
+      return {
+        success: false,
+        error: toFriendlyErrorMessage(err, 'Could not update parcel permission right now.')
+      };
     }
   },
 

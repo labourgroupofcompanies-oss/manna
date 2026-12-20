@@ -479,17 +479,26 @@ class PushNotificationService {
     bookingToken?: string;
     orderId?: string;
     orderType: string;
+    serviceType?: 'ride' | 'delivery';
     customerPhone: string;
     orderDescription?: string | null;
     pickupStation?: string | null;
     dispatchWave?: 1 | 2 | 3;
   }): Promise<void> {
+    const isParcel = order.serviceType === 'delivery';
     const rawDesc =
       order.orderType === 'voice'
-        ? 'Voice ride request — tap to listen'
-        : (order.orderDescription || 'New ride request').replace(/^\[(Ride|Parcel Delivery)\]\s*/i, '');
+        ? isParcel
+          ? 'Voice parcel delivery request — tap to listen'
+          : 'Voice ride request — tap to listen'
+        : (order.orderDescription || (isParcel ? 'New parcel delivery request' : 'New ride request')).replace(/^\[(Ride|Parcel Delivery)\]\s*/i, '');
     const brief = rawDesc.length > 60 ? `${rawDesc.substring(0, 57)}...` : rawDesc;
-    const title = order.pickupStation ? `New Ride • ${order.pickupStation}` : 'New Ride Request';
+    const baseLabel = isParcel ? 'New Parcel' : 'New Ride';
+    const title = order.pickupStation
+      ? `${baseLabel} • ${order.pickupStation}`
+      : isParcel
+      ? 'New Parcel Delivery'
+      : 'New Ride Request';
 
     // 1. Notify Riders via Edge Function with verified capability token & station wave
     await this.dispatchNotification({
@@ -507,6 +516,7 @@ class PushNotificationService {
         type: 'new_order_broadcast',
         orderReference: order.orderReference,
         orderType: order.orderType,
+        serviceType: isParcel ? 'delivery' : 'ride',
         pickupStation: order.pickupStation || '',
         dispatchWave: String(order.dispatchWave || 1),
         customerPhone: order.customerPhone,
@@ -514,14 +524,15 @@ class PushNotificationService {
       }
     });
 
-    // 2. Record Admin notification directly in Supabase audit history
+    // 2. Record Admin notification directly in Supabase audit history on initial order creation (Wave 1)
     // (Broadcasts to Admin portal via Supabase Realtime without unauthorized Edge Function broadcast)
-    if (supabase) {
+    if (supabase && (!order.dispatchWave || order.dispatchWave === 1)) {
       try {
+        const stationSuffix = order.pickupStation ? ` • ${order.pickupStation}` : '';
         await supabase.rpc('record_push_notification', {
           p_recipient_type: 'admin',
           p_title: `📋 New Order: ${order.orderReference}`,
-          p_body: `Customer: ${order.customerPhone} • Type: ${order.orderType}`,
+          p_body: `Customer: ${order.customerPhone} • ${order.orderType === 'voice' ? 'Voice' : 'Text'}${stationSuffix}`,
           p_order_reference: order.orderReference,
           p_recipient_id: null,
           p_recipient_phone: order.customerPhone,
@@ -529,6 +540,7 @@ class PushNotificationService {
             type: 'new_order_admin',
             orderReference: order.orderReference,
             customerPhone: order.customerPhone,
+            click_action: '/portal/trips',
             sent_at: new Date().toISOString()
           }
         });
@@ -578,26 +590,33 @@ class PushNotificationService {
     await this.dispatchNotification({
       recipientType: 'admin',
       title: `🤝 Order Accepted: ${order.orderReference}`,
-      body: `Assigned to ${rider.fullName} (${rider.phoneNumber})`,
+      body: `Rider ${rider.fullName} (${rider.phoneNumber}) accepted • Customer: ${order.customerPhone}`,
       orderReference: order.orderReference,
-      clickAction: '/portal/orders',
+      recipientPhone: order.customerPhone,
+      clickAction: '/portal/trips',
       skipEdgeFunction: true,
       data: {
         type: 'order_accepted_admin',
-        orderReference: order.orderReference
+        orderReference: order.orderReference,
+        riderName: rider.fullName,
+        riderPhone: rider.phoneNumber,
+        click_action: '/portal/trips'
       }
     });
   }
 
   /**
-   * Trigger when an order is completed
+   * Trigger when an order is completed / delivered
    * Alerts:
-   * 1. Customer: "✅ Trip Completed! Thank you for riding with Okada Book."
+   * 1. Customer: "Ride Completed — Thank you for riding with Meyourm."
+   * 2. Admins: "✅ Order Delivered: OKD-XXXXXX"
    */
   public async notifyOrderCompleted(order: {
     orderReference: string;
     customerPhone: string;
     riderVerificationStatus?: string;
+    riderName?: string;
+    riderPhone?: string;
   }): Promise<void> {
     const isRiderApproved = order.riderVerificationStatus === undefined || order.riderVerificationStatus === 'approved';
 
@@ -612,6 +631,28 @@ class PushNotificationService {
       data: {
         type: 'order_completed',
         orderReference: order.orderReference
+      }
+    });
+
+    // Alert Admin Portal in real time when the order is delivered / completed
+    const riderSummary = order.riderName
+      ? `${order.riderName}${order.riderPhone ? ` (${order.riderPhone})` : ''}`
+      : 'Assigned rider';
+
+    await this.dispatchNotification({
+      recipientType: 'admin',
+      title: `✅ Order Delivered: ${order.orderReference}`,
+      body: `Completed by ${riderSummary} • Customer: ${order.customerPhone}`,
+      orderReference: order.orderReference,
+      recipientPhone: order.customerPhone,
+      clickAction: '/portal/trips',
+      skipEdgeFunction: true,
+      data: {
+        type: 'order_completed_admin',
+        orderReference: order.orderReference,
+        riderName: order.riderName || '',
+        riderPhone: order.riderPhone || '',
+        click_action: '/portal/trips'
       }
     });
   }

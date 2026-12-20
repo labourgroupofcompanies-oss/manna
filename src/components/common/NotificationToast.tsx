@@ -48,7 +48,9 @@ export const NotificationToast: React.FC<NotificationToastProps> = ({ onActionCl
   return (
     <div className="okada-notification-toast" role="alert" aria-live="assertive">
       <div className="okada-toast-icon-wrapper">
-        <span className="okada-toast-icon">🔔</span>
+        <span className="okada-toast-icon" aria-hidden="true">
+          <i className="fa-solid fa-bell" />
+        </span>
         <span className="okada-toast-pulse"></span>
       </div>
 
@@ -78,7 +80,7 @@ export const NotificationToast: React.FC<NotificationToastProps> = ({ onActionCl
           onClick={handleDismiss}
           aria-label="Dismiss notification"
         >
-          ✕
+          <i className="fa-solid fa-xmark" aria-hidden="true" />
         </button>
       </div>
     </div>

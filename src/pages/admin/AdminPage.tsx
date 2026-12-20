@@ -1,29 +1,75 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { useRouter } from '../../router';
 import { AdminProtectedRoute } from '../../components/admin/AdminProtectedRoute';
-import { AdminLoginPage } from './AdminLoginPage';
-import { AdminOverviewPage } from './AdminOverviewPage';
-import { AdminTripsPage } from './AdminTripsPage';
-import { AdminRidersPage } from './AdminRidersPage';
-import { AdminVerificationPage } from './AdminVerificationPage';
-import { AdminCustomersPage } from './AdminCustomersPage';
-import { AdminDisputesPage } from './AdminDisputesPage';
-import { AdminMetricsPage } from './AdminMetricsPage';
-import { AdminSettingsPage } from './AdminSettingsPage';
+
+const AdminLoginPage = lazy(() =>
+  import('./AdminLoginPage').then((m) => ({ default: m.AdminLoginPage }))
+);
+const AdminOverviewPage = lazy(() =>
+  import('./AdminOverviewPage').then((m) => ({ default: m.AdminOverviewPage }))
+);
+const AdminTripsPage = lazy(() =>
+  import('./AdminTripsPage').then((m) => ({ default: m.AdminTripsPage }))
+);
+const AdminRidersPage = lazy(() =>
+  import('./AdminRidersPage').then((m) => ({ default: m.AdminRidersPage }))
+);
+const AdminVerificationPage = lazy(() =>
+  import('./AdminVerificationPage').then((m) => ({ default: m.AdminVerificationPage }))
+);
+const AdminCustomersPage = lazy(() =>
+  import('./AdminCustomersPage').then((m) => ({ default: m.AdminCustomersPage }))
+);
+const AdminDisputesPage = lazy(() =>
+  import('./AdminDisputesPage').then((m) => ({ default: m.AdminDisputesPage }))
+);
+const AdminMetricsPage = lazy(() =>
+  import('./AdminMetricsPage').then((m) => ({ default: m.AdminMetricsPage }))
+);
+const AdminSettingsPage = lazy(() =>
+  import('./AdminSettingsPage').then((m) => ({ default: m.AdminSettingsPage }))
+);
+const AdminPricingPage = lazy(() =>
+  import('./AdminPricingPage').then((m) => ({ default: m.AdminPricingPage }))
+);
+
+const AdminRouteFallback: React.FC = () => (
+  <div
+    style={{
+      minHeight: '50vh',
+      display: 'flex',
+      alignItems: 'center',
+      justifyContent: 'center',
+      color: '#475569',
+      fontSize: '0.95rem',
+      fontWeight: 600
+    }}
+  >
+    Loading portal...
+  </div>
+);
 
 export const AdminPage: React.FC = () => {
   const { currentPath } = useRouter();
 
   // 1. Dedicated Admin Login Route
   if (currentPath === '/portal/login') {
-    return <AdminLoginPage />;
+    return (
+      <Suspense fallback={<AdminRouteFallback />}>
+        <AdminLoginPage />
+      </Suspense>
+    );
   }
 
   // 2. Trips & Analytics Route (/admin/trips and legacy /admin/orders)
   if (currentPath === '/portal/trips' || currentPath === '/portal/orders') {
     return (
-      <AdminProtectedRoute pageTitle="Trips & Analytics">
-        {() => <AdminTripsPage />}
+      <AdminProtectedRoute pageTitle="Trips">
+        {() => (
+          <Suspense fallback={<AdminRouteFallback />}>
+            <AdminTripsPage />
+          </Suspense>
+        )}
       </AdminProtectedRoute>
     );
   }
@@ -31,8 +77,12 @@ export const AdminPage: React.FC = () => {
   // 3. Rider Fleet Route (/admin/riders)
   if (currentPath === '/portal/riders') {
     return (
-      <AdminProtectedRoute pageTitle="Rider Fleet Management">
-        {() => <AdminRidersPage />}
+      <AdminProtectedRoute pageTitle="Riders">
+        {() => (
+          <Suspense fallback={<AdminRouteFallback />}>
+            <AdminRidersPage />
+          </Suspense>
+        )}
       </AdminProtectedRoute>
     );
   }
@@ -40,8 +90,12 @@ export const AdminPage: React.FC = () => {
   // 4. Dedicated Rider Verification Workspace (/admin/verification)
   if (currentPath === '/portal/verification') {
     return (
-      <AdminProtectedRoute pageTitle="Rider Verification Workspace">
-        {() => <AdminVerificationPage />}
+      <AdminProtectedRoute pageTitle="Verification">
+        {() => (
+          <Suspense fallback={<AdminRouteFallback />}>
+            <AdminVerificationPage />
+          </Suspense>
+        )}
       </AdminProtectedRoute>
     );
   }
@@ -49,8 +103,12 @@ export const AdminPage: React.FC = () => {
   // 5. Customer Directory Route (/admin/customers)
   if (currentPath === '/portal/customers') {
     return (
-      <AdminProtectedRoute pageTitle="Customer Directory">
-        {() => <AdminCustomersPage />}
+      <AdminProtectedRoute pageTitle="Customers">
+        {() => (
+          <Suspense fallback={<AdminRouteFallback />}>
+            <AdminCustomersPage />
+          </Suspense>
+        )}
       </AdminProtectedRoute>
     );
   }
@@ -58,8 +116,12 @@ export const AdminPage: React.FC = () => {
   // 6. Disputes & Complaints Management Route (/admin/disputes)
   if (currentPath === '/portal/disputes') {
     return (
-      <AdminProtectedRoute pageTitle="Disputes & Complaints Resolution">
-        {() => <AdminDisputesPage />}
+      <AdminProtectedRoute pageTitle="Disputes">
+        {() => (
+          <Suspense fallback={<AdminRouteFallback />}>
+            <AdminDisputesPage />
+          </Suspense>
+        )}
       </AdminProtectedRoute>
     );
   }
@@ -67,25 +129,50 @@ export const AdminPage: React.FC = () => {
   // 7. System Metrics & Audit Log Route (/admin/metrics)
   if (currentPath === '/portal/metrics') {
     return (
-      <AdminProtectedRoute pageTitle="System Metrics & Telemetry">
-        {() => <AdminMetricsPage />}
+      <AdminProtectedRoute pageTitle="System">
+        {() => (
+          <Suspense fallback={<AdminRouteFallback />}>
+            <AdminMetricsPage />
+          </Suspense>
+        )}
       </AdminProtectedRoute>
     );
   }
 
-  // 8. Settings & Architecture Route (/admin/settings)
+  // 8. Areas & Pricing Route (/portal/pricing)
+  if (currentPath === '/portal/pricing') {
+    return (
+      <AdminProtectedRoute pageTitle="Pricing">
+        {() => (
+          <Suspense fallback={<AdminRouteFallback />}>
+            <AdminPricingPage />
+          </Suspense>
+        )}
+      </AdminProtectedRoute>
+    );
+  }
+
+  // 9. Settings & Architecture Route (/admin/settings)
   if (currentPath === '/portal/settings') {
     return (
-      <AdminProtectedRoute pageTitle="Settings & Access Control">
-        {(adminUser) => <AdminSettingsPage adminUser={adminUser} />}
+      <AdminProtectedRoute pageTitle="Settings">
+        {(adminUser) => (
+          <Suspense fallback={<AdminRouteFallback />}>
+            <AdminSettingsPage adminUser={adminUser} />
+          </Suspense>
+        )}
       </AdminProtectedRoute>
     );
   }
 
-  // 9. Default Admin Dashboard (/admin or /admin/dashboard)
+  // 10. Default Admin Dashboard (/admin or /admin/dashboard)
   return (
-    <AdminProtectedRoute pageTitle="Operations Dashboard">
-      {() => <AdminOverviewPage />}
+    <AdminProtectedRoute pageTitle="Dashboard">
+      {() => (
+        <Suspense fallback={<AdminRouteFallback />}>
+          <AdminOverviewPage />
+        </Suspense>
+      )}
     </AdminProtectedRoute>
   );
 };
@@ -99,5 +186,6 @@ export {
   AdminCustomersPage,
   AdminDisputesPage,
   AdminMetricsPage,
-  AdminSettingsPage
+  AdminSettingsPage,
+  AdminPricingPage
 };

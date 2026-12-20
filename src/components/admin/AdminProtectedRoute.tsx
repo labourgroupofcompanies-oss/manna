@@ -103,7 +103,7 @@ export const AdminProtectedRoute: React.FC<AdminProtectedRouteProps> = ({ childr
           <p className="admin-denied-desc">
             You are signed in as <strong>{currentUserEmail}</strong>, but this account is not registered
             with administrative privileges. The Meyourm Admin Portal is strictly restricted to the
-            platform owner and authorized personnel.
+            authorized staff.
           </p>
 
           <div className="admin-denied-actions">

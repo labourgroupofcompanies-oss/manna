@@ -199,7 +199,7 @@ export const AdminOverviewPage: React.FC = () => {
       <div className="admin-empty-state">
         <div className="admin-spinner" style={{ margin: '0 auto 16px' }} />
         <div className="admin-empty-title">Loading Operations Data</div>
-        <p className="admin-empty-desc">Connecting to Meyourm database and aggregating live telemetry...</p>
+        <p className="admin-empty-desc">Loading...</p>
       </div>
     );
   }
@@ -638,7 +638,7 @@ export const AdminOverviewPage: React.FC = () => {
                 type="text"
                 value={forwardedSmsInput}
                 onChange={(e) => setForwardedSmsInput(e.target.value)}
-                placeholder='Paste MoMo SMS from your phone (e.g. "Payment received for GHS 15.00 from ... Transaction ID: 48291038472") or "TXID AMOUNT"'
+                placeholder="Paste MoMo SMS here"
                 style={{
                   flex: '1 1 320px',
                   padding: '9px 12px',
@@ -714,7 +714,7 @@ export const AdminOverviewPage: React.FC = () => {
 
           {depositRecords.length === 0 ? (
             <div style={{ fontSize: '0.84rem', color: '#64748B', padding: '8px 4px' }}>
-              No payment ID deposit notification records yet. When a rider submits a MoMo Payment ID, a notification record will appear here and in the notification bell immediately.
+              No deposits yet.
             </div>
           ) : (
             <>
@@ -1059,7 +1059,7 @@ export const AdminOverviewPage: React.FC = () => {
               <span>All Customer Ratings &amp; Review Comments ({ratings.length})</span>
             </h2>
             <div style={{ fontSize: '0.78rem', color: '#64748B', marginTop: 2 }}>
-              Every star rating (1–5) and customer feedback comment submitted after completed rides
+              Customer ratings
             </div>
           </div>
           <Link href="/portal/riders" className="admin-action-btn">
@@ -1070,7 +1070,7 @@ export const AdminOverviewPage: React.FC = () => {
         <div className="admin-card-body" style={{ padding: 16 }}>
           {ratings.length === 0 ? (
             <div style={{ fontSize: '0.84rem', color: '#64748B', padding: '8px 4px' }}>
-              No customer ratings or review comments submitted yet. When passengers rate a completed trip, their star rating and comment will appear here.
+              No ratings yet.
             </div>
           ) : (
             <>
@@ -1259,7 +1259,7 @@ export const AdminOverviewPage: React.FC = () => {
                 </div>
                 <div className="admin-empty-title">No Trips Yet</div>
                 <p className="admin-empty-desc">
-                  When customers submit requests, they will populate here in real-time.
+                  No orders yet.
                 </p>
               </div>
             ) : (
@@ -1370,7 +1370,7 @@ export const AdminOverviewPage: React.FC = () => {
                 </div>
                 <div className="admin-empty-title">No Registered Riders</div>
                 <p className="admin-empty-desc">
-                  Riders will be listed here upon completing registration.
+                  No riders yet.
                 </p>
               </div>
             ) : (
@@ -1600,7 +1600,7 @@ export const AdminOverviewPage: React.FC = () => {
                   <div className="admin-empty-title">No Customer Numbers Found</div>
                   <p className="admin-empty-desc">
                     {customers.length === 0
-                      ? 'No orders have been submitted yet. Every new contact taken will be recorded here.'
+                      ? 'No customers yet.'
                       : 'No numbers match your search.'}
                   </p>
                 </div>

@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { adminService, pushNotificationService } from '../../services';
+import { supabase, isSupabaseConfigured } from '../../services/supabase';
 import type {
   RiderWithStats,
   RiderVerificationStatus,
@@ -51,6 +52,7 @@ export const AdminRidersPage: React.FC = () => {
   const [filteredRiders, setFilteredRiders] = useState<RiderWithStats[]>([]);
   const [availabilityFilter, setAvailabilityFilter] = useState<'all' | 'online' | 'offline'>('all');
   const [verificationFilter, setVerificationFilter] = useState<'all' | RiderVerificationStatus>('all');
+  const [parcelFilter, setParcelFilter] = useState<'all' | 'allowed' | 'not_allowed'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -72,6 +74,7 @@ export const AdminRidersPage: React.FC = () => {
   const [actionReason, setActionReason] = useState('');
   const [submittingAction, setSubmittingAction] = useState(false);
   const [togglingAvailabilityId, setTogglingAvailabilityId] = useState<string | null>(null);
+  const [togglingParcelId, setTogglingParcelId] = useState<string | null>(null);
 
   // Commission Revenue, Manual MoMo Top-Ups, Payment Settings & Refund Requests
   const [commissionRevenue, setCommissionRevenue] = useState<number>(0);
@@ -96,7 +99,7 @@ export const AdminRidersPage: React.FC = () => {
   const [savingForwardedSms, setSavingForwardedSms] = useState(false);
   const [smsCompareFeedback, setSmsCompareFeedback] = useState<string | null>(null);
   const [momoNumber, setMomoNumber] = useState('0245660622');
-  const [momoName, setMomoName] = useState('Labour App Enterprise');
+  const [momoName, setMomoName] = useState('Meyourm Enterprise');
   const [momoNetwork, setMomoNetwork] = useState('MTN MoMo');
   const [editingMomo, setEditingMomo] = useState(false);
   const [savingMomo, setSavingMomo] = useState(false);
@@ -314,6 +317,26 @@ export const AdminRidersPage: React.FC = () => {
     fetchRiders();
   }, [fetchRiders]);
 
+  // Live Realtime updates for incoming rider password reset requests
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+
+    const channel = supabase
+      .channel('admin-rider-password-reset-requests')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'rider_password_reset_requests' },
+        () => {
+          adminService.getPasswordResetRequests().then(setResetRequests).catch(() => {});
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase?.removeChannel(channel);
+    };
+  }, []);
+
   // Filter logic
   useEffect(() => {
     let result = [...riders];
@@ -326,6 +349,12 @@ export const AdminRidersPage: React.FC = () => {
 
     if (verificationFilter !== 'all') {
       result = result.filter((r) => r.verificationStatus === verificationFilter);
+    }
+
+    if (parcelFilter === 'allowed') {
+      result = result.filter((r) => Boolean(r.canDeliverParcels));
+    } else if (parcelFilter === 'not_allowed') {
+      result = result.filter((r) => !r.canDeliverParcels);
     }
 
     if (searchQuery.trim()) {
@@ -341,7 +370,7 @@ export const AdminRidersPage: React.FC = () => {
     }
 
     setFilteredRiders(result);
-  }, [riders, availabilityFilter, verificationFilter, searchQuery]);
+  }, [riders, availabilityFilter, verificationFilter, parcelFilter, searchQuery]);
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -370,6 +399,26 @@ export const AdminRidersPage: React.FC = () => {
       setRiderRatings(ratingsResult);
     } finally {
       setLoadingModalData(false);
+    }
+  };
+
+  const handleToggleParcelEligibility = async (rider: RiderWithStats) => {
+    const nextAllowed = !rider.canDeliverParcels;
+    setTogglingParcelId(rider.id);
+    try {
+      const res = await adminService.setRiderParcelEligibility(rider.id, nextAllowed);
+      if (res.success) {
+        setRiders((prev) =>
+          prev.map((r) => (r.id === rider.id ? { ...r, canDeliverParcels: nextAllowed } : r))
+        );
+        if (selectedRider && selectedRider.id === rider.id) {
+          setSelectedRider((prev) => (prev ? { ...prev, canDeliverParcels: nextAllowed } : null));
+        }
+      } else {
+        alert(res.error || 'Could not update parcel permission.');
+      }
+    } finally {
+      setTogglingParcelId(null);
     }
   };
 
@@ -691,9 +740,10 @@ export const AdminRidersPage: React.FC = () => {
               type="text"
               value={forwardedSmsInput}
               onChange={(e) => setForwardedSmsInput(e.target.value)}
-              placeholder='Paste MoMo SMS from your phone (e.g. "Payment received for GHS 15.00 from ... Transaction ID: 48291038472") or "TXID AMOUNT"'
+              placeholder="Paste MoMo SMS here"
               style={{
-                flex: '1 1 280px',
+                flex: '1 1 180px',
+                minWidth: 0,
                 padding: '7px 10px',
                 borderRadius: 8,
                 border: '1px solid #CBD5E1',
@@ -717,7 +767,7 @@ export const AdminRidersPage: React.FC = () => {
 
         {pendingTopups.length === 0 ? (
           <div style={{ fontSize: '0.8rem', color: '#475569' }}>
-            No pending MoMo top-up requests right now. When a rider submits a MoMo Transaction ID, it will appear here for 1-click approval.
+            No top-up requests.
           </div>
         ) : (
           pendingTopups.map((req) => {
@@ -902,7 +952,7 @@ export const AdminRidersPage: React.FC = () => {
               <span>Rider Fleet Directory ({filteredRiders.length})</span>
             </h2>
             <div style={{ fontSize: '0.8rem', color: '#64748B', marginTop: 2 }}>
-              Manage rider identity, document approvals, and on-duty dispatch status
+              All registered riders
             </div>
           </div>
 
@@ -931,10 +981,11 @@ export const AdminRidersPage: React.FC = () => {
           <div className="admin-pill-group" style={{ marginBottom: 16 }}>
             <button
               type="button"
-              className={`admin-filter-btn ${verificationFilter === 'all' && availabilityFilter === 'all' ? 'active' : ''}`}
+              className={`admin-filter-btn ${verificationFilter === 'all' && availabilityFilter === 'all' && parcelFilter === 'all' ? 'active' : ''}`}
               onClick={() => {
                 setVerificationFilter('all');
                 setAvailabilityFilter('all');
+                setParcelFilter('all');
               }}
             >
               All Riders ({riders.length})
@@ -970,6 +1021,14 @@ export const AdminRidersPage: React.FC = () => {
             >
               <i className="fa-solid fa-circle-check" style={{ color: '#059669', marginRight: 4 }} />
               Approved ({approvedCount})
+            </button>
+            <button
+              type="button"
+              className={`admin-filter-btn ${parcelFilter === 'allowed' ? 'active' : ''}`}
+              onClick={() => setParcelFilter(parcelFilter === 'allowed' ? 'all' : 'allowed')}
+            >
+              <i className="fa-solid fa-box" style={{ color: '#063A9B', marginRight: 4 }} />
+              Parcel Riders ({riders.filter((r) => r.canDeliverParcels).length})
             </button>
           </div>
 
@@ -1044,6 +1103,7 @@ export const AdminRidersPage: React.FC = () => {
                         <th>Wallet</th>
                         <th>Duty</th>
                         <th>Verification</th>
+                        <th>Parcels</th>
                         <th>Rides</th>
                         <th>Actions</th>
                       </tr>
@@ -1162,8 +1222,32 @@ export const AdminRidersPage: React.FC = () => {
                           </td>
                           <td>
                             <span className={`status-badge ${rider.verificationStatus}`}>
-                              {rider.verificationStatus === 'pending' ? 'Auto-Approved (Pending)' : rider.verificationStatus}
+                              {rider.verificationStatus}
                             </span>
+                          </td>
+                          <td>
+                            <button
+                              type="button"
+                              className={`admin-action-btn ${rider.canDeliverParcels ? 'primary' : ''}`}
+                              disabled={togglingParcelId === rider.id}
+                              onClick={() => handleToggleParcelEligibility(rider)}
+                              title={
+                                rider.canDeliverParcels
+                                  ? 'Click to remove parcel delivery access'
+                                  : 'Click to allow this rider to deliver parcels'
+                              }
+                              style={{ whiteSpace: 'nowrap' }}
+                            >
+                              <i
+                                className={`fa-solid ${rider.canDeliverParcels ? 'fa-box-open' : 'fa-box'}`}
+                                style={{ marginRight: 5 }}
+                              />
+                              {togglingParcelId === rider.id
+                                ? 'Saving...'
+                                : rider.canDeliverParcels
+                                ? 'Allowed'
+                                : 'Rides Only'}
+                            </button>
                           </td>
                           <td>
                             <strong style={{ color: '#059669' }}>
@@ -1309,8 +1393,29 @@ export const AdminRidersPage: React.FC = () => {
                       <div className="admin-mcard-row">
                         <span className="admin-mcard-label">Verification:</span>
                         <span className={`status-badge ${rider.verificationStatus}`}>
-                          {rider.verificationStatus === 'pending' ? 'Auto-Approved (Pending)' : rider.verificationStatus}
+                          {rider.verificationStatus}
                         </span>
+                      </div>
+
+                      <div className="admin-mcard-row">
+                        <span className="admin-mcard-label">Parcels:</span>
+                        <button
+                          type="button"
+                          className={`admin-action-btn ${rider.canDeliverParcels ? 'primary' : ''}`}
+                          disabled={togglingParcelId === rider.id}
+                          onClick={() => handleToggleParcelEligibility(rider)}
+                          style={{ padding: '4px 10px', fontSize: '0.76rem' }}
+                        >
+                          <i
+                            className={`fa-solid ${rider.canDeliverParcels ? 'fa-box-open' : 'fa-box'}`}
+                            style={{ marginRight: 5 }}
+                          />
+                          {togglingParcelId === rider.id
+                            ? 'Saving...'
+                            : rider.canDeliverParcels
+                            ? 'Parcel Approved'
+                            : 'Allow Parcels'}
+                        </button>
                       </div>
 
                       <div className="admin-mcard-row">
@@ -1585,7 +1690,7 @@ export const AdminRidersPage: React.FC = () => {
                   </p>
                 ) : riderDocs.length === 0 ? (
                   <p style={{ fontSize: '0.85rem', color: '#64748B' }}>
-                    No identity or vehicle documents submitted yet for this rider.
+                    No documents yet.
                   </p>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -1642,7 +1747,7 @@ export const AdminRidersPage: React.FC = () => {
 
                 {riderRatings.length === 0 ? (
                   <p style={{ fontSize: '0.85rem', color: '#64748B' }}>
-                    No customer ratings or comments recorded for this rider yet.
+                    No ratings yet.
                   </p>
                 ) : (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

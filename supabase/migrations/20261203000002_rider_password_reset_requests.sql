@@ -51,6 +51,19 @@ CREATE POLICY "Service role full access on password reset requests"
   USING (true)
   WITH CHECK (true);
 
+-- Enable Realtime so Admin Riders Page updates live when a rider requests a reset
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_publication_tables
+    WHERE pubname = 'supabase_realtime' AND tablename = 'rider_password_reset_requests'
+  ) THEN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.rider_password_reset_requests;
+  END IF;
+EXCEPTION
+  WHEN undefined_object THEN NULL;
+END $$;
+
 -- 2. Public RPC: rider requests a reset (no account enumeration, rate-limited)
 CREATE OR REPLACE FUNCTION public.request_rider_password_reset(p_phone TEXT)
 RETURNS JSONB
@@ -153,8 +166,8 @@ BEGIN
 
   UPDATE auth.users
   SET encrypted_password = extensions.crypt(p_new_password, extensions.gen_salt('bf')),
-      raw_user_meta_data = COALESCE(raw_user_meta_data, '{}'::jsonb)
-                           || jsonb_build_object('must_change_password', true),
+      raw_app_meta_data = COALESCE(raw_app_meta_data, '{}'::jsonb)
+                          || jsonb_build_object('must_change_password', true),
       updated_at = timezone('utc'::text, now())
   WHERE id = v_user_id;
 
@@ -178,3 +191,56 @@ $$;
 
 REVOKE EXECUTE ON FUNCTION public.admin_reset_rider_password(UUID, TEXT) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.admin_reset_rider_password(UUID, TEXT) TO authenticated;
+
+-- 4. Authenticated Rider RPC: replace temporary password with a personal password
+--    Because must_change_password lives in raw_app_meta_data (tamper-proof from clients),
+--    only this RPC can clear it — and only after setting a genuinely different password.
+CREATE OR REPLACE FUNCTION public.rider_complete_password_reset(p_new_password TEXT)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, extensions, pg_temp
+AS $$
+DECLARE
+  v_uid UUID;
+  v_current_hash TEXT;
+BEGIN
+  v_uid := auth.uid();
+  IF v_uid IS NULL THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Authentication required.');
+  END IF;
+
+  IF p_new_password IS NULL OR length(p_new_password) < 6 THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Password must be at least 6 characters.');
+  END IF;
+
+  SELECT u.encrypted_password INTO v_current_hash
+  FROM auth.users u
+  WHERE u.id = v_uid;
+
+  IF v_current_hash IS NULL THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Account not found.');
+  END IF;
+
+  IF extensions.crypt(p_new_password, v_current_hash) = v_current_hash THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'error', 'Choose a new password that is different from the temporary one.'
+    );
+  END IF;
+
+  UPDATE auth.users
+  SET encrypted_password = extensions.crypt(p_new_password, extensions.gen_salt('bf')),
+      raw_app_meta_data = COALESCE(raw_app_meta_data, '{}'::jsonb)
+                          || jsonb_build_object('must_change_password', false),
+      raw_user_meta_data = COALESCE(raw_user_meta_data, '{}'::jsonb)
+                           || jsonb_build_object('must_change_password', false),
+      updated_at = timezone('utc'::text, now())
+  WHERE id = v_uid;
+
+  RETURN jsonb_build_object('success', true);
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.rider_complete_password_reset(TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.rider_complete_password_reset(TEXT) TO authenticated;

@@ -1,11 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { CustomerBookingForm } from '../../components/customer/CustomerBookingForm';
-import { OrderTracker } from '../../components/customer/OrderTracker';
-import { TrackOrderLookup } from '../../components/customer/TrackOrderLookup';
 import { MannaHeroBanner } from '../../components/common/MannaHeroBanner';
-import { orderService } from '../../services';
+import { orderService } from '../../services/orders/orderService';
 import type { Order } from '../../types';
 import './CustomerPage.css';
+
+const OrderTracker = lazy(() =>
+  import('../../components/customer/OrderTracker').then((m) => ({ default: m.OrderTracker }))
+);
+const TrackOrderLookup = lazy(() =>
+  import('../../components/customer/TrackOrderLookup').then((m) => ({ default: m.TrackOrderLookup }))
+);
 
 export const CustomerPage: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'book' | 'track'>('book');
@@ -109,7 +114,9 @@ export const CustomerPage: React.FC = () => {
             className={`customer-nav-tab ${activeTab === 'book' ? 'active' : ''}`}
             onClick={() => handleTabChange('book')}
           >
-            <span className="tab-icon" aria-hidden="true">🛵</span>
+            <span className="tab-icon" aria-hidden="true">
+              <i className="fa-solid fa-motorcycle" />
+            </span>
             <span>Book Ride</span>
           </button>
 
@@ -120,7 +127,9 @@ export const CustomerPage: React.FC = () => {
             className={`customer-nav-tab ${activeTab === 'track' ? 'active' : ''}`}
             onClick={() => handleTabChange('track')}
           >
-            <span className="tab-icon" aria-hidden="true">📍</span>
+            <span className="tab-icon" aria-hidden="true">
+              <i className="fa-solid fa-location-dot" />
+            </span>
             <span>Track Order</span>
             {hasActiveOrder && <span className="nav-active-dot" title="Active ride in progress" />}
           </button>
@@ -140,36 +149,45 @@ export const CustomerPage: React.FC = () => {
         <div className="customer-track-sheet-wrapper">
           <MannaHeroBanner ariaLabel="Meyourm Hero Banner" />
           <div className="customer-track-content">
-            {activeOrder ? (
-              <>
-                <div className="track-top-actions-bar">
-                  <button
-                    type="button"
-                    className="btn-track-back"
-                    onClick={handleTrackAnother}
-                  >
-                    &larr; Back
-                  </button>
+            <Suspense
+              fallback={
+                <div style={{ padding: '2rem', textAlign: 'center', color: '#475569', fontWeight: 600 }}>
+                  Loading tracker...
                 </div>
-                <OrderTracker
-                  order={activeOrder}
-                  onOrderUpdated={(updated) => {
-                    setActiveOrder(updated);
-                    if (updated.status === 'completed' || updated.status === 'cancelled') {
-                      setHasActiveOrder(false);
-                    }
-                  }}
-                  onBookAnother={handleBookAnother}
-                  onTrackAnother={handleTrackAnother}
+              }
+            >
+              {activeOrder ? (
+                <>
+                  <div className="track-top-actions-bar">
+                    <button
+                      type="button"
+                      className="btn-track-back"
+                      onClick={handleTrackAnother}
+                    >
+                      <i className="fa-solid fa-arrow-left" aria-hidden="true" style={{ marginRight: '6px' }} />
+                      Back
+                    </button>
+                  </div>
+                  <OrderTracker
+                    order={activeOrder}
+                    onOrderUpdated={(updated) => {
+                      setActiveOrder(updated);
+                      if (updated.status === 'completed' || updated.status === 'cancelled') {
+                        setHasActiveOrder(false);
+                      }
+                    }}
+                    onBookAnother={handleBookAnother}
+                    onTrackAnother={handleTrackAnother}
+                  />
+                </>
+              ) : (
+                <TrackOrderLookup
+                  onSelectOrder={handleSelectOrderToTrack}
+                  onGoToBooking={() => handleTabChange('book')}
+                  initialSearchQuery={initialRefQuery}
                 />
-              </>
-            ) : (
-              <TrackOrderLookup
-                onSelectOrder={handleSelectOrderToTrack}
-                onGoToBooking={() => handleTabChange('book')}
-                initialSearchQuery={initialRefQuery}
-              />
-            )}
+              )}
+            </Suspense>
 
             {/* Bottom Skyline */}
             <div className="accra-skyline-footer" aria-hidden="true" />

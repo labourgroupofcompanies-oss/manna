@@ -313,7 +313,7 @@ export const AdminVerificationPage: React.FC = () => {
           <div className="admin-card-body">
             {!activeRider ? (
               <div className="admin-empty-state">
-                <p>Select a rider from the queue to inspect identity documents and vehicle specs.</p>
+                <p>Select a rider to review.</p>
               </div>
             ) : (
               <div>
@@ -322,7 +322,7 @@ export const AdminVerificationPage: React.FC = () => {
                   <div style={{ padding: 12, borderRadius: 10, background: '#EFF6FF', border: '1px solid #BFDBFE', marginBottom: 16, fontSize: '0.85rem', color: '#1E40AF', display: 'flex', alignItems: 'center', gap: 10 }}>
                     <i className="fa-solid fa-bolt" style={{ fontSize: '1.2rem', color: 'var(--color-primary)', flexShrink: 0 }} />
                     <div>
-                      <strong>Provisional Dispatch Active:</strong> This rider was auto-approved upon registration and is currently taking orders. Audit their details below: <strong>Approve</strong> to keep active permanently, or <strong>Decline</strong> to suspend the account immediately.
+                      <strong>Taking orders now.</strong> Approve to keep active, or Decline to suspend.
                     </div>
                   </div>
                 )}
@@ -438,7 +438,7 @@ export const AdminVerificationPage: React.FC = () => {
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 6 }}>
                     <h4 style={{ margin: 0, fontSize: '0.95rem', color: 'var(--color-dark-navy)', fontWeight: 700 }}>
                       <i className="fa-solid fa-lock" style={{ color: 'var(--color-primary)', marginRight: 8 }} />
-                      <span>Sensitive Verification Documents (Private Bucket: rider-documents)</span>
+                      <span>Documents</span>
                     </h4>
                     <span style={{ fontSize: '0.725rem', color: '#64748B' }}>
                       Signed 60-min URLs
@@ -447,7 +447,7 @@ export const AdminVerificationPage: React.FC = () => {
 
                   {loadingDocs ? (
                     <p style={{ fontSize: '0.85rem', color: '#64748B' }}>
-                      Authenticating and requesting private signed access tokens...
+                      Loading documents...
                     </p>
                   ) : activeDocs.length === 0 ? (
                     <div style={{ background: '#F8FAFC', border: '1px dashed #CBD5E1', borderRadius: 12, padding: 24, textAlign: 'center' }}>
@@ -458,7 +458,7 @@ export const AdminVerificationPage: React.FC = () => {
                         No identity documents submitted in bucket
                       </div>
                       <p style={{ fontSize: '0.8rem', color: '#94A3B8', margin: '4px 0 0 0' }}>
-                        Rider registered bike details, but has not uploaded national ID or DVLA roadworthy documents yet.
+                        No documents uploaded yet.
                       </p>
                     </div>
                   ) : (
@@ -530,7 +530,7 @@ export const AdminVerificationPage: React.FC = () => {
                       <button
                         type="button"
                         className="admin-action-btn danger"
-                        style={{ padding: '10px 18px', fontSize: '0.875rem', fontWeight: 600, minHeight: 44 }}
+                        style={{ padding: '10px 18px', fontSize: '0.875rem', fontWeight: 600, flex: '1 1 160px', minHeight: 44 }}
                         onClick={() => setActionType('suspended')}
                       >
                         <i className="fa-solid fa-ban" style={{ marginRight: 6 }} />
@@ -541,7 +541,7 @@ export const AdminVerificationPage: React.FC = () => {
                     <button
                       type="button"
                       className="admin-action-btn"
-                      style={{ padding: '10px 18px', fontSize: '0.875rem', fontWeight: 600, minHeight: 44 }}
+                      style={{ padding: '10px 18px', fontSize: '0.875rem', fontWeight: 600, flex: '1 1 140px', minHeight: 44 }}
                       onClick={() => setActionType('request_info')}
                     >
                       <i className="fa-solid fa-pen-to-square" style={{ marginRight: 6 }} /> Request Info
@@ -577,15 +577,15 @@ export const AdminVerificationPage: React.FC = () => {
             <div className="admin-modal-body">
               <p style={{ fontSize: '0.875rem', color: '#475569', marginBottom: 14, lineHeight: 1.5 }}>
                 {actionType === 'approved'
-                  ? 'Approving this rider confirms their verification status. The rider continues to take customer orders seamlessly.'
+                  ? 'Rider stays active.'
                   : actionType === 'suspended'
-                  ? 'Declining or suspending this rider will immediately suspend their account, kick them offline, and prevent them from taking customer orders.'
-                  : 'Specify what additional documents or information are required from the rider.'}
+                  ? 'Rider will be suspended and taken offline.'
+                  : 'What does the rider need to send?'}
               </p>
 
               <div className="admin-form-group">
                 <label className="admin-form-label">
-                  Verification Notes & Justification (Logged to Permanent Audit Trail):
+                  Notes (optional)
                 </label>
                 <textarea
                   className="admin-form-textarea"

@@ -14,6 +14,7 @@ import { supabase, isSupabaseConfigured } from '../supabase';
 import { offlineMediaQueue, type QueuedUploadItem } from './offlineMediaQueue';
 import { validateAudioFile } from '../../utils/audioOptimizer';
 import { optimizeImage, RIDER_AVATAR_OPTIONS, CUSTOMER_IMAGE_OPTIONS } from '../../utils/imageOptimizer';
+import { toFriendlyErrorMessage } from '../../utils/errorMessages';
 
 export type MediaType = 'voice_recording' | 'customer_image' | 'rider_profile';
 
@@ -143,7 +144,7 @@ export const mediaUploadManager = {
       if (!isSupabaseConfigured || !supabase) {
         return {
           success: false,
-          error: 'Supabase credentials are not configured in environment.'
+          error: 'Uploads are temporarily unavailable. Please try again shortly.'
         };
       }
 
@@ -172,7 +173,7 @@ export const mediaUploadManager = {
       if (activeUploads.has(uploadKey)) {
         return {
           success: false,
-          error: 'An identical upload is already actively transferring.'
+          error: 'This file is already being uploaded. Please wait a moment.'
         };
       }
 
@@ -203,10 +204,10 @@ export const mediaUploadManager = {
             fileSizeBytes: file.size,
             mimeType
           };
-        } catch (queueErr) {
+        } catch {
           return {
             success: false,
-            error: queueErr instanceof Error ? queueErr.message : 'Could not queue offline upload.'
+            error: 'We could not save this for offline upload right now. Please try again.'
           };
         }
       }
@@ -261,7 +262,10 @@ export const mediaUploadManager = {
                     .catch((standardErr) => {
                       resolve({
                         success: false,
-                        error: standardErr.message || 'Resumable upload failed.'
+                        error: toFriendlyErrorMessage(
+                          standardErr,
+                          'We could not finish uploading your file. Please try again.'
+                        )
                       });
                     });
                 },
@@ -339,7 +343,7 @@ export const mediaUploadManager = {
 
         return {
           success: false,
-          error: message
+          error: toFriendlyErrorMessage(err, 'We could not upload your file right now. Please try again.')
         };
       }
     })();
@@ -358,7 +362,7 @@ export const mediaUploadManager = {
     onProgress?: (progress: UploadProgress) => void
   ): Promise<UploadResult> {
     if (!supabase) {
-      throw new Error('Supabase client not initialized.');
+      throw new Error('Uploads are temporarily unavailable. Please try again shortly.');
     }
 
     if (onProgress) {
@@ -373,26 +377,8 @@ export const mediaUploadManager = {
       });
 
     if (error) {
-      const errMsg = error.message || '';
-      if (
-        errMsg.toLowerCase().includes('bucket not found') ||
-        (error as any).statusCode === '404'
-      ) {
-        throw new Error(
-          `Storage bucket '${bucket}' has not been created in your Supabase project yet. Please run the SQL setup script in your Supabase Dashboard SQL Editor to initialize it.`
-        );
-      }
-      if (
-        errMsg.toLowerCase().includes('violates row-level security') ||
-        errMsg.toLowerCase().includes('unauthorized') ||
-        (error as any).statusCode === '403' ||
-        (error as any).code === 'AccessDenied'
-      ) {
-        throw new Error(
-          `Storage permission missing for '${bucket}'. Please run the SQL setup script in your Supabase Dashboard SQL Editor to allow direct uploads.`
-        );
-      }
-      throw error;
+      console.error(`[mediaUploadManager] Upload failed for bucket '${bucket}':`, error);
+      throw new Error('We could not upload your file right now. Please try again.');
     }
 
     if (onProgress) {

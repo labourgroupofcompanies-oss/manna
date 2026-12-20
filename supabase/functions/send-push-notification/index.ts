@@ -470,10 +470,10 @@ serve(async (req: Request) => {
         );
       }
 
-      // Fetch the actual booking record from database (including booking_token_hash)
+      // Fetch the actual booking record from database (including booking_token_hash & service_type)
       const { data: orderData, error: orderErr } = await supabaseAdmin
         .from('orders')
-        .select('id, order_reference, status, customer_phone, created_at, booking_token_hash')
+        .select('id, order_reference, status, service_type, customer_phone, created_at, booking_token_hash')
         .eq('order_reference', order_reference)
         .maybeSingle();
 
@@ -645,6 +645,49 @@ serve(async (req: Request) => {
             const { data: riderTokens, error: riderErr } = await supabaseAdmin.rpc('get_online_rider_tokens');
             if (!riderErr && Array.isArray(riderTokens)) {
               targetTokens = riderTokens.map((r: { token: string }) => r.token);
+            }
+          }
+
+          // Restrict parcel delivery notifications strictly to admin-approved parcel riders
+          let isParcelOrder = data?.serviceType === 'delivery';
+          if (!isParcelOrder && order_reference) {
+            const { data: orderServiceRow } = await supabaseAdmin
+              .from('orders')
+              .select('service_type')
+              .eq('order_reference', order_reference)
+              .maybeSingle();
+            if (orderServiceRow?.service_type === 'delivery') {
+              isParcelOrder = true;
+            }
+          }
+
+          if (isParcelOrder && targetTokens.length > 0) {
+            const { data: parcelRiders } = await supabaseAdmin
+              .from('riders')
+              .select('user_id')
+              .eq('can_deliver_parcels', true)
+              .eq('verification_status', 'approved');
+
+            const allowedUserIds = Array.isArray(parcelRiders)
+              ? parcelRiders.map((r: { user_id: string }) => r.user_id)
+              : [];
+
+            if (allowedUserIds.length === 0) {
+              targetTokens = [];
+            } else {
+              const { data: allowedTokens } = await supabaseAdmin
+                .from('fcm_tokens')
+                .select('token')
+                .eq('user_type', 'rider')
+                .eq('is_active', true)
+                .in('user_id', allowedUserIds);
+
+              const allowedTokenSet = new Set(
+                Array.isArray(allowedTokens)
+                  ? allowedTokens.map((t: { token: string }) => t.token)
+                  : []
+              );
+              targetTokens = targetTokens.filter((token) => allowedTokenSet.has(token));
             }
           }
         }

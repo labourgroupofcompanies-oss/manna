@@ -37,6 +37,7 @@ export interface RiderProfile {
   profilePhotoPath?: string | null;
   profilePhotoUrl?: string | null;
   isAvailable: boolean;
+  canDeliverParcels?: boolean;
   verificationStatus: RiderVerificationStatus;
   verificationSubmittedAt?: string | null;
   verifiedAt?: string | null;
@@ -66,12 +67,15 @@ export interface AvailableOrderSummary {
   id: string;
   orderReference: string;
   orderType: 'text' | 'voice';
+  serviceType?: 'ride' | 'delivery';
   orderDescription?: string | null;
   voiceRecordingPath?: string | null;
   voiceRecordingUrl?: string | null;
   customerComment?: string | null;
   pickupStation?: string | null;
-  pickupArea?: string;
+  pickupArea?: string | null;
+  dropoffArea?: string | null;
+  fareAmount?: number | null;
   createdAt: string;
 }
 
@@ -80,10 +84,14 @@ export interface ActiveRiderOrder {
   orderReference: string;
   customerPhone: string;
   orderType: 'text' | 'voice';
+  serviceType?: 'ride' | 'delivery';
   orderDescription?: string | null;
   voiceRecordingPath?: string | null;
   voiceRecordingUrl?: string | null;
   customerComment?: string | null;
+  pickupArea?: string | null;
+  dropoffArea?: string | null;
+  fareAmount?: number | null;
   status: 'accepted' | 'completed' | 'cancelled';
   createdAt: string;
   acceptedAt: string;

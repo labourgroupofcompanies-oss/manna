@@ -194,7 +194,7 @@ export const AdminMetricsPage: React.FC = () => {
               <div>
                 <strong>PostgreSQL Database Engine:</strong>
                 <div style={{ fontSize: '0.825rem', color: '#64748B', marginTop: 2 }}>
-                  Active queries to orders, riders, disputes, and order_media responding nominally.
+                  Working normally.
                 </div>
               </div>
               <span className="status-badge healthy">Nominal (0 err)</span>
@@ -204,7 +204,7 @@ export const AdminMetricsPage: React.FC = () => {
               <div>
                 <strong>Private Voice Storage (order-recordings):</strong>
                 <div style={{ fontSize: '0.825rem', color: '#64748B', marginTop: 2 }}>
-                  Signed URL generation active. Client direct upload policy enforced.
+                  Working normally.
                 </div>
               </div>
               <span className="status-badge healthy">Active</span>
@@ -214,7 +214,7 @@ export const AdminMetricsPage: React.FC = () => {
               <div>
                 <strong>Sensitive Rider Vault (rider-documents):</strong>
                 <div style={{ fontSize: '0.825rem', color: '#64748B', marginTop: 2 }}>
-                  Private bucket with restricted Row Level Security. Public anonymous access blocked.
+                  Private and secured.
                 </div>
               </div>
               <span className="status-badge healthy">Private / RLS</span>
@@ -244,7 +244,7 @@ export const AdminMetricsPage: React.FC = () => {
               <span>Administrative Audit Log ({auditLogs.length} recent actions)</span>
             </h2>
             <div style={{ fontSize: '0.8rem', color: '#64748B', marginTop: 2 }}>
-              Immutable activity log protected by database Row Level Security
+              Recent admin actions
             </div>
           </div>
         </div>
@@ -257,7 +257,7 @@ export const AdminMetricsPage: React.FC = () => {
               </div>
               <div className="admin-empty-title">No Audit Logs Recorded</div>
               <p className="admin-empty-desc">
-                When administrators approve riders, change dispute statuses, or execute settings, entries appear here.
+                No activity yet.
               </p>
             </div>
           ) : (

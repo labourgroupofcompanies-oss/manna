@@ -313,7 +313,7 @@ export const AdminCustomersPage: React.FC = () => {
               </span>
             </h2>
             <div style={{ fontSize: '0.8rem', color: '#64748B', marginTop: 2 }}>
-              Every contact taken during customer booking is catalogued in real-time
+              Everyone who has booked
             </div>
           </div>
 
@@ -332,7 +332,7 @@ export const AdminCustomersPage: React.FC = () => {
         <div className="admin-card-body">
           {/* Toolbar: Search + Segment Filters + Sort */}
           <div className="admin-toolbar">
-            <div className="admin-search-wrap" style={{ maxWidth: 360 }}>
+            <div className="admin-search-wrap">
               <span className="admin-search-icon">
                 <i className="fa-solid fa-magnifying-glass" />
               </span>
@@ -424,7 +424,7 @@ export const AdminCustomersPage: React.FC = () => {
               <div className="admin-empty-title">No Customer Records Found</div>
               <p className="admin-empty-desc">
                 {customers.length === 0
-                  ? 'No customer orders have been placed yet. Every new contact number will appear here automatically.'
+                  ? 'No customers yet.'
                   : 'No customers match your current search or segment filter.'}
               </p>
               {hasActiveFilters && (

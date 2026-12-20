@@ -356,7 +356,7 @@ export const AdminTripsPage: React.FC = () => {
                 </div>
                 <div className="admin-empty-title">No Matching Trips Found</div>
                 <p className="admin-empty-desc">
-                  Try clearing your search or filter pills to view available trips.
+                  Try clearing filters.
                 </p>
               </div>
             ) : (
