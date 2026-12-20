@@ -638,7 +638,7 @@ export const riderService = {
       if (isAvailable) {
         const { data: riderRec } = await supabase
           .from('riders')
-          .select('verification_status, wallet_balance')
+          .select('verification_status, wallet_balance, free_rides_remaining')
           .eq('user_id', userData.user.id)
           .maybeSingle();
 
@@ -659,7 +659,8 @@ export const riderService = {
         }
 
         const currentBalance = Number((riderRec as Record<string, unknown> | null)?.wallet_balance) || 0;
-        if (currentBalance < MIN_RIDER_BALANCE) {
+        const freeRides = Number((riderRec as Record<string, unknown> | null)?.free_rides_remaining) || 0;
+        if (currentBalance < MIN_RIDER_BALANCE && freeRides <= 0) {
           // Ensure rider is forced offline in database
           await supabase
             .from('riders')

@@ -169,7 +169,8 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
       ? true // Pickup & Drop-off areas are already selected; landmark note is optional
       : Boolean(voiceRecorder.audioBlob) && !voiceRecorder.isRecording;
 
-  const isFormValid = isPhoneValid && isFareReady && isDetailsValid;
+  // Never block booking solely because an admin hasn't configured a fixed fare for this route pair yet
+  const isFormValid = isPhoneValid && areAreasSelected && isDetailsValid;
 
   const buildOrderDescription = (): string => {
     const label = serviceType === 'delivery' ? 'Parcel' : 'Ride';
@@ -236,11 +237,20 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
       }
 
       if (!isPhoneValid) {
+        setSubmissionError(phoneValidation.error || 'Please enter a valid 10-digit Ghana phone number.');
         focusFieldById(phoneInputId);
       } else if (!pickupAreaId) {
+        setSubmissionError('Please select your Pickup Area first.');
         focusFieldById(pickupAreaSelectId);
       } else if (!dropoffAreaId) {
+        setSubmissionError('Please select your Destination Area first.');
         focusFieldById(dropoffAreaSelectId);
+      } else if (!isDetailsValid && orderMode === 'voice') {
+        setSubmissionError(
+          voiceRecorder.isRecording
+            ? 'Please tap "Done" to finish your voice note before booking.'
+            : 'Please record a voice note first, or switch to "Type Landmark".'
+        );
       }
       return;
     }
@@ -634,12 +644,12 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
             )}
 
             {areAreasSelected && !fareLookup.found && !loadingPricing && (
-              <div className="fare-unavailable-card" role="alert">
+              <div className="fare-unavailable-card" role="status" aria-live="polite">
                 <span aria-hidden="true">
                   <i className="fa-solid fa-circle-info" />
                 </span>
                 <span>
-                  Fare not yet set for <strong>{pickupAreaObj?.name} → {dropoffAreaObj?.name}</strong>. Please choose another route or check back soon.
+                  Standard local fare for <strong>{pickupAreaObj?.name} → {dropoffAreaObj?.name}</strong> — pay your rider directly on arrival.
                 </span>
               </div>
             )}

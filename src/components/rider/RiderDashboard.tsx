@@ -27,9 +27,10 @@ interface RiderDashboardProps {
 }
 
 export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout }) => {
-  // Rider state — automatically offline if unverified or wallet balance is below the minimum commission
+  // Rider state — automatically offline if unverified or has no balance and no free rides
   const [isAvailable, setIsAvailable] = useState(
-    rider.verificationStatus === 'approved' && (rider.walletBalance ?? 0) >= MIN_RIDER_BALANCE
+    rider.verificationStatus === 'approved' &&
+      ((rider.walletBalance ?? 0) >= MIN_RIDER_BALANCE || (rider.freeRidesRemaining ?? 0) > 0)
       ? rider.isAvailable
       : false
   );
@@ -426,9 +427,10 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
     refreshDashboardData();
   }, [refreshDashboardData]);
 
-  // 2. Real-time Subscription for Available Orders (Only active when verified, online, AND walletBalance >= minimum)
+  // 2. Real-time Subscription for Available Orders (Only active when verified, online, AND has balance or free rides)
   useEffect(() => {
-    if (verificationStatus !== 'approved' || !isAvailable || walletBalance < MIN_RIDER_BALANCE || !supabase) return;
+    const hasCredit = walletBalance >= MIN_RIDER_BALANCE || freeRidesRemaining > 0;
+    if (verificationStatus !== 'approved' || !isAvailable || !hasCredit || !supabase) return;
 
     const ordersChannel = supabase
       .channel('rider-available-orders')
@@ -483,7 +485,7 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
     return () => {
       supabase.removeChannel(ordersChannel);
     };
-  }, [verificationStatus, isAvailable, walletBalance, canDeliverParcels]);
+  }, [verificationStatus, isAvailable, walletBalance, freeRidesRemaining, canDeliverParcels]);
 
   // 2b. Real-time Subscription for Rider Verification & Suspension Status
   useEffect(() => {
@@ -521,12 +523,16 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
           if (typeof updated.is_available === 'boolean') {
             const nextBal =
               updated.wallet_balance != null ? Number(updated.wallet_balance) || 0 : walletBalance;
-            setIsAvailable(nextBal >= MIN_RIDER_BALANCE ? updated.is_available : false);
+            const nextFree =
+              updated.free_rides_remaining != null ? Number(updated.free_rides_remaining) || 0 : freeRidesRemaining;
+            setIsAvailable(nextBal >= MIN_RIDER_BALANCE || nextFree > 0 ? updated.is_available : false);
           }
           if (updated.wallet_balance != null) {
             const nextBal = Number(updated.wallet_balance) || 0;
+            const nextFree =
+              updated.free_rides_remaining != null ? Number(updated.free_rides_remaining) || 0 : freeRidesRemaining;
             setWalletBalance(nextBal);
-            if (nextBal < MIN_RIDER_BALANCE) {
+            if (nextBal < MIN_RIDER_BALANCE && nextFree <= 0) {
               setIsAvailable(false);
               setAvailableOrders([]);
             }
@@ -605,8 +611,8 @@ export const RiderDashboard: React.FC<RiderDashboardProps> = ({ rider, onLogout 
     }
 
     const targetState = !isAvailable;
-    // Block going online when wallet balance is 0.00 (< GH₵ 3.00)
-    if (targetState && walletBalance < MIN_RIDER_BALANCE) {
+    // Block going online only when rider has neither minimum balance nor free rides remaining
+    if (targetState && walletBalance < MIN_RIDER_BALANCE && freeRidesRemaining <= 0) {
       setIsAvailable(false);
       setAvailableOrders([]);
       setActionFeedback({
