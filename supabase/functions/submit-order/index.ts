@@ -11,11 +11,28 @@ import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.48.1';
 
 // 1. CORS Headers for Secure Cross-Origin Invocations
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS'
-};
+function getAllowedOrigins(): string[] {
+  const raw = Deno.env.get('ALLOWED_ORIGINS') || '';
+  return raw
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+}
+
+function buildCorsHeaders(req: Request): Record<string, string> {
+  const origin = (req.headers.get('Origin') || '').replace(/\/+$/, '');
+  const allowed = getAllowedOrigins();
+  let allowOrigin = origin || '*';
+  if (allowed.length > 0) {
+    allowOrigin = allowed.includes(origin) ? origin : allowed[0];
+  }
+  return {
+    'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    Vary: 'Origin'
+  };
+}
 
 // 2. Constants & Limits
 const MAX_AUDIO_SIZE_BYTES = 10 * 1024 * 1024; // 10 Megabytes limit
@@ -89,6 +106,7 @@ function generateOrderReference(): string {
 }
 
 serve(async (req: Request) => {
+  const corsHeaders = buildCorsHeaders(req);
   // Handle CORS preflight OPTIONS
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -191,8 +209,6 @@ serve(async (req: Request) => {
     }
 
     // 4. Validate Content Based on Order Type
-    let voiceRecordingPath: string | null = null;
-
     if (orderType === 'text') {
       if (!orderDescription || !orderDescription.trim()) {
         return new Response(

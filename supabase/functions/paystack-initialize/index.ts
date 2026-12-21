@@ -7,13 +7,49 @@
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.48.1';
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS'
-};
+function getAllowedOrigins(): string[] {
+  const raw = Deno.env.get('ALLOWED_ORIGINS') || '';
+  return raw
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+}
+
+function buildCorsHeaders(req: Request): Record<string, string> {
+  const origin = (req.headers.get('Origin') || '').replace(/\/+$/, '');
+  const allowed = getAllowedOrigins();
+  let allowOrigin = origin || '*';
+  if (allowed.length > 0) {
+    allowOrigin = allowed.includes(origin) ? origin : allowed[0];
+  }
+  return {
+    'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    Vary: 'Origin'
+  };
+}
+
+function isSafeCallbackUrl(rawUrl: string, req: Request): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const allowed = getAllowedOrigins();
+    if (allowed.length > 0) {
+      return allowed.includes(parsed.origin);
+    }
+    const reqOrigin = (req.headers.get('Origin') || '').replace(/\/+$/, '');
+    if (reqOrigin) {
+      return parsed.origin === reqOrigin;
+    }
+    return parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+  } catch {
+    return false;
+  }
+}
 
 serve(async (req: Request) => {
+  const corsHeaders = buildCorsHeaders(req);
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -68,9 +104,10 @@ serve(async (req: Request) => {
 
     const body = await req.json().catch(() => ({}));
     const amountGhs = Number(body.amount);
-    const callbackUrl = typeof body.callbackUrl === 'string' && body.callbackUrl.startsWith('http')
-      ? body.callbackUrl
-      : undefined;
+    const callbackUrl =
+      typeof body.callbackUrl === 'string' && isSafeCallbackUrl(body.callbackUrl, req)
+        ? body.callbackUrl
+        : undefined;
 
     if (!Number.isFinite(amountGhs) || amountGhs < 3 || amountGhs > 5000) {
       return new Response(

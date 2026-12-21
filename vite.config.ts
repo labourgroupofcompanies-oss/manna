@@ -99,12 +99,6 @@ export default defineConfig({
             short_name: 'Rider',
             url: '/rider',
             icons: [{ src: '/icons/icon-192x192.png', sizes: '192x192', type: 'image/png' }]
-          },
-          {
-            name: 'Admin Portal',
-            short_name: 'Admin',
-            url: '/portal',
-            icons: [{ src: '/icons/icon-192x192.png', sizes: '192x192', type: 'image/png' }]
           }
         ]
       },

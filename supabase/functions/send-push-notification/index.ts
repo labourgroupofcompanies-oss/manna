@@ -13,11 +13,28 @@ import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.48.1';
 
 // 1. CORS Headers for Secure Cross-Origin Invocations
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS'
-};
+function getAllowedOrigins(): string[] {
+  const raw = Deno.env.get('ALLOWED_ORIGINS') || '';
+  return raw
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+}
+
+function buildCorsHeaders(req: Request): Record<string, string> {
+  const origin = (req.headers.get('Origin') || '').replace(/\/+$/, '');
+  const allowed = getAllowedOrigins();
+  let allowOrigin = origin || '*';
+  if (allowed.length > 0) {
+    allowOrigin = allowed.includes(origin) ? origin : allowed[0];
+  }
+  return {
+    'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    Vary: 'Origin'
+  };
+}
 
 // 2. Types & Interfaces
 interface FirebaseServiceAccount {
@@ -216,6 +233,7 @@ async function getFcmAccessToken(serviceAccount: FirebaseServiceAccount): Promis
 // ============================================================================
 
 serve(async (req: Request) => {
+  const corsHeaders = buildCorsHeaders(req);
   // Handle CORS preflight
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -298,9 +316,11 @@ serve(async (req: Request) => {
       order_reference,
       booking_token,
       order_id,
+      data = {}
+    } = payload;
+    let {
       title,
       body,
-      data = {},
       icon = '/favicon.svg',
       click_action = '/'
     } = payload;
@@ -578,7 +598,7 @@ serve(async (req: Request) => {
       if (recentBroadcast) {
         const broadcastAgeSeconds = (Date.now() - new Date(recentBroadcast.created_at).getTime()) / 1000;
         const wasSuccessful = recentBroadcast.data?.fcm_accepted === true || recentBroadcast.data?.realtime_dispatched === true;
-        const requestedWave = Number(body.dispatch_wave) || 1;
+        const requestedWave = Number(payload.dispatch_wave) || 1;
         const previousWave = Number(recentBroadcast.data?.dispatchWave) || 1;
         const isWaveEscalation = requestedWave > previousWave;
 
@@ -599,6 +619,13 @@ serve(async (req: Request) => {
           );
         }
       }
+
+      // 7. Prevent notification spoofing: derive title, body, icon, and click_action server-side
+      const isParcel = orderData.service_type === 'delivery';
+      title = isParcel ? 'New Parcel Delivery Request' : 'New Ride Request';
+      body = `Order ${orderData.order_reference} is waiting for a rider. Tap to view and accept.`;
+      icon = '/icons/notification-icon.png';
+      click_action = '/rider';
     }
 
     // ========================================================================
@@ -623,8 +650,8 @@ serve(async (req: Request) => {
           }
         } else {
           // Station-based wave targeting (Wave 1: exact station, Wave 2: nearby stations, Wave 3: all)
-          const pickupStation = (body.pickup_station || '').trim();
-          const dispatchWave = Number(body.dispatch_wave) || 1;
+          const pickupStation = (payload.pickup_station || '').trim();
+          const dispatchWave = Number(payload.dispatch_wave) || 1;
 
           if (pickupStation) {
             const { data: waveTokens, error: waveErr } = await supabaseAdmin.rpc(

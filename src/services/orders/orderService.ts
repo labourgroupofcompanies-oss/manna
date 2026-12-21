@@ -253,9 +253,8 @@ export const orderService = {
       return { success: false, error: 'We are unable to send your request right now. Please try again shortly.' };
     }
 
-    // 1. Direct Database Insert (Fast, native, zero-CORS)
+    // 1. Server-Authoritative Order Creation RPC (enforces fare lookup, cooldown & safe defaults)
     try {
-      const orderRef = generateOrderReference();
       const customerPhone = String(body.customerPhone || '').trim();
       const orderType = String(body.orderType || 'text') as 'text' | 'voice';
       const serviceType = (body.serviceType as 'ride' | 'delivery') || 'ride';
@@ -263,7 +262,7 @@ export const orderService = {
       const pickupStation = (body.pickupStation as string) || null;
       const pickupArea = (body.pickupArea as string) || null;
       const dropoffArea = (body.dropoffArea as string) || null;
-      const fareAmount =
+      const clientFareAmount =
         body.fareAmount != null && Number.isFinite(Number(body.fareAmount))
           ? Number(body.fareAmount)
           : null;
@@ -275,7 +274,83 @@ export const orderService = {
       const rawBookingToken = generateBookingCapabilityToken();
       const bookingTokenHash = await hashCapabilityToken(rawBookingToken);
 
-      // Persist raw token in isolated client storage (never shared or added to public order list)
+      const { data: rpcRes, error: rpcErr } = await supabase.rpc('create_customer_order', {
+        p_customer_phone: customerPhone,
+        p_order_type: orderType,
+        p_service_type: serviceType,
+        p_order_description: orderDescription,
+        p_voice_recording_path: voiceRecordingPath,
+        p_pickup_station: pickupStation,
+        p_pickup_area: pickupArea,
+        p_dropoff_area: dropoffArea,
+        p_booking_token_hash: bookingTokenHash
+      });
+
+      if (!rpcErr && rpcRes) {
+        if (!rpcRes.success || !rpcRes.order) {
+          return {
+            success: false,
+            error: toFriendlyErrorMessage(
+              rpcRes.error,
+              'We could not place your request right now. Please try again.'
+            )
+          };
+        }
+
+        const created = rpcRes.order;
+        const orderRef = String(created.orderReference || '').toUpperCase();
+        const orderId = String(created.id);
+        this.saveBookingCapabilityToken(orderRef, rawBookingToken);
+
+        const initialOrder: Order = {
+          id: orderId,
+          orderReference: orderRef,
+          customerPhone: created.customerPhone || customerPhone,
+          orderType: created.orderType || orderType,
+          serviceType: created.serviceType || serviceType,
+          requestDescription: created.requestDescription ?? orderDescription,
+          pickupStation: created.pickupStation ?? pickupStation,
+          pickupArea: created.pickupArea ?? pickupArea,
+          dropoffArea: created.dropoffArea ?? dropoffArea,
+          fareAmount: created.fareAmount != null ? Number(created.fareAmount) : clientFareAmount,
+          voiceRecordingPath: created.voiceRecordingPath ?? voiceRecordingPath,
+          status: created.status || 'pending',
+          bookingToken: rawBookingToken,
+          createdAt: created.createdAt || createdAt,
+          updatedAt: created.createdAt || createdAt
+        };
+        this.saveOrderToLocalHistory(initialOrder);
+
+        return {
+          success: true,
+          orderId,
+          orderReference: orderRef,
+          bookingToken: rawBookingToken,
+          voiceRecordingPath: initialOrder.voiceRecordingPath,
+          status: 'pending',
+          createdAt: initialOrder.createdAt,
+          message: 'Order placed successfully.'
+        };
+      }
+
+      // Legacy fallback only if create_customer_order RPC has not been deployed yet
+      const isMissingRpc =
+        rpcErr &&
+        (rpcErr.code === 'PGRST202' ||
+          rpcErr.message?.toLowerCase().includes('create_customer_order'));
+
+      if (rpcErr && !isMissingRpc) {
+        console.error('[orderService] create_customer_order RPC error:', rpcErr);
+        return {
+          success: false,
+          error: toFriendlyErrorMessage(
+            rpcErr,
+            'We could not place your request right now. Please try again.'
+          )
+        };
+      }
+
+      const orderRef = generateOrderReference();
       this.saveBookingCapabilityToken(orderRef, rawBookingToken);
 
       const generatedOrderId = safeRandomUUID();
@@ -296,7 +371,7 @@ export const orderService = {
         ...(pickupStation ? { pickup_station: pickupStation, dispatch_wave: 1 } : {}),
         ...(pickupArea ? { pickup_area: pickupArea } : {}),
         ...(dropoffArea ? { dropoff_area: dropoffArea } : {}),
-        ...(fareAmount != null ? { fare_amount: fareAmount } : {})
+        ...(clientFareAmount != null ? { fare_amount: clientFareAmount } : {})
       };
 
       let { error: dbError } = await supabase.from('orders').insert(extendedInsertPayload);
@@ -326,7 +401,7 @@ export const orderService = {
           pickupStation,
           pickupArea,
           dropoffArea,
-          fareAmount,
+          fareAmount: clientFareAmount,
           voiceRecordingPath,
           status: 'pending',
           bookingToken: rawBookingToken,
@@ -876,11 +951,17 @@ export const orderService = {
 
     if (isSupabaseConfigured && supabase) {
       try {
+        const resolvedPhone =
+          customerPhone ||
+          this.getLocalRecentOrders().find((o) => (o.orderReference || '').toUpperCase() === ref)
+            ?.customerPhone ||
+          null;
+
         const { data: rpcData, error: rpcError } = await supabase.rpc(
           'cancel_order_by_reference',
           {
             p_order_reference: ref,
-            p_phone: customerPhone || null
+            p_phone: resolvedPhone
           }
         );
 

@@ -8,11 +8,39 @@
 import { serve } from 'https://deno.land/std@0.177.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.48.1';
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-paystack-signature',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS'
-};
+function getAllowedOrigins(): string[] {
+  const raw = Deno.env.get('ALLOWED_ORIGINS') || '';
+  return raw
+    .split(',')
+    .map((o) => o.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+}
+
+function buildCorsHeaders(req: Request): Record<string, string> {
+  const origin = (req.headers.get('Origin') || '').replace(/\/+$/, '');
+  const allowed = getAllowedOrigins();
+  let allowOrigin = origin || '*';
+  if (allowed.length > 0) {
+    allowOrigin = allowed.includes(origin) ? origin : allowed[0];
+  }
+  return {
+    'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-paystack-signature',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    Vary: 'Origin'
+  };
+}
+
+function timingSafeEqualHex(a: string, b: string): boolean {
+  const normA = a.trim().toLowerCase();
+  const normB = b.trim().toLowerCase();
+  if (normA.length !== normB.length) return false;
+  let diff = 0;
+  for (let i = 0; i < normA.length; i++) {
+    diff |= normA.charCodeAt(i) ^ normB.charCodeAt(i);
+  }
+  return diff === 0;
+}
 
 async function verifyPaystackSignature(rawBody: string, signature: string, secret: string): Promise<boolean> {
   const key = await crypto.subtle.importKey(
@@ -26,10 +54,11 @@ async function verifyPaystackSignature(rawBody: string, signature: string, secre
   const expectedHex = Array.from(new Uint8Array(sigBuf))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
-  return expectedHex.toLowerCase() === signature.trim().toLowerCase();
+  return timingSafeEqualHex(expectedHex, signature);
 }
 
 serve(async (req: Request) => {
+  const corsHeaders = buildCorsHeaders(req);
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -144,8 +173,13 @@ serve(async (req: Request) => {
       );
     }
 
-    const metaRiderId = txData.metadata?.rider_id || expectedRiderId;
-    if (!metaRiderId || (expectedRiderId && metaRiderId !== expectedRiderId)) {
+    const metaPurpose = txData.metadata?.purpose;
+    const metaRiderId = txData.metadata?.rider_id;
+    if (
+      metaPurpose !== 'manna_rider_wallet_topup' ||
+      !metaRiderId ||
+      (expectedRiderId && metaRiderId !== expectedRiderId)
+    ) {
       return new Response(
         JSON.stringify({ success: false, error: 'Transaction does not belong to this rider.' }),
         { status: 403, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
