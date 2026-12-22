@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRouter, Link } from '../router';
 import { adminService, pushNotificationService } from '../services';
 import type { AdminUser, PushNotificationRecord } from '../types';
@@ -43,7 +43,35 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
   };
 
   // Push notifications state
+  const notifWrapRef = useRef<HTMLDivElement>(null);
   const [notifDropdownOpen, setNotifDropdownOpen] = useState(false);
+
+  // Close notifications dropdown when clicking/tapping outside or pressing Escape
+  useEffect(() => {
+    if (!notifDropdownOpen) return;
+
+    const handlePointerDown = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node | null;
+      if (notifWrapRef.current && target && !notifWrapRef.current.contains(target)) {
+        setNotifDropdownOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setNotifDropdownOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [notifDropdownOpen]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [recentNotifs, setRecentNotifs] = useState<PushNotificationRecord[]>([]);
   const [pushEnabled, setPushEnabled] = useState(
@@ -280,10 +308,12 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
             </div>
 
             {/* Notification Bell */}
-            <div className="admin-notif-bell-wrap">
+            <div className="admin-notif-bell-wrap" ref={notifWrapRef}>
               <button
                 type="button"
                 className="admin-notif-bell-btn"
+                aria-expanded={notifDropdownOpen}
+                aria-haspopup="true"
                 onClick={() => {
                   const nextOpen = !notifDropdownOpen;
                   setNotifDropdownOpen(nextOpen);

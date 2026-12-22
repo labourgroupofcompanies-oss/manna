@@ -157,7 +157,9 @@ export const pricingService = {
   },
 
   /**
-   * Look up the fare for a specific Pickup -> Drop-off route & service type
+   * Look up the fare for a specific Pickup -> Drop-off route & service type.
+   * Prefers exact direction (from -> to), then falls back to reverse (to -> from)
+   * to stay aligned with the server-side authoritative fare lookup.
    */
   resolveFare(
     fares: AreaFare[],
@@ -169,9 +171,13 @@ export const pricingService = {
       return { found: false, amount: null, fareRecord: null };
     }
 
-    const match = fares.find(
-      (f) => f.isActive && f.fromAreaId === fromAreaId && f.toAreaId === toAreaId
-    );
+    const match =
+      fares.find(
+        (f) => f.isActive && f.fromAreaId === fromAreaId && f.toAreaId === toAreaId
+      ) ||
+      fares.find(
+        (f) => f.isActive && f.fromAreaId === toAreaId && f.toAreaId === fromAreaId
+      );
 
     if (!match) {
       return { found: false, amount: null, fareRecord: null };
@@ -369,6 +375,99 @@ export const pricingService = {
       return { success: true };
     } catch (err: unknown) {
       return { success: false, error: toFriendlyErrorMessage(err, 'We could not save this route fare right now.') };
+    }
+  },
+
+  /**
+   * Admin: Batch insert/update multiple route fares in a single request
+   */
+  async bulkUpsertAreaFares(
+    items: Array<{
+      fromAreaId: string;
+      toAreaId: string;
+      rideFare: number;
+      parcelFare?: number | null;
+      isActive?: boolean;
+    }>
+  ): Promise<{ success: boolean; count: number; error?: string }> {
+    if (!isSupabaseConfigured || !supabase) {
+      return {
+        success: false,
+        count: 0,
+        error: 'Service is temporarily unavailable. Please try again shortly.'
+      };
+    }
+
+    if (!items.length) {
+      return { success: true, count: 0 };
+    }
+
+    const now = new Date().toISOString();
+    const deduped = new Map<string, Record<string, unknown>>();
+
+    for (const item of items) {
+      if (!item.fromAreaId || !item.toAreaId) {
+        return {
+          success: false,
+          count: 0,
+          error: 'Every route fare must have both an origin and destination area.'
+        };
+      }
+
+      const rideFare = Number(item.rideFare);
+      if (!Number.isFinite(rideFare) || rideFare <= 0) {
+        return {
+          success: false,
+          count: 0,
+          error: 'Every booking (ride) fare must be greater than 0.'
+        };
+      }
+
+      let parcelFare: number | null = null;
+      if (item.parcelFare != null && String(item.parcelFare).trim() !== '') {
+        const parsedParcel = Number(item.parcelFare);
+        if (!Number.isFinite(parsedParcel) || parsedParcel <= 0) {
+          return {
+            success: false,
+            count: 0,
+            error: 'Parcel fares must be greater than 0 (or leave blank to match booking fare).'
+          };
+        }
+        parcelFare = Math.round(parsedParcel * 100) / 100;
+      }
+
+      const key = `${item.fromAreaId}:${item.toAreaId}`;
+      deduped.set(key, {
+        from_area_id: item.fromAreaId,
+        to_area_id: item.toAreaId,
+        ride_fare: Math.round(rideFare * 100) / 100,
+        parcel_fare: parcelFare,
+        is_active: item.isActive !== false,
+        updated_at: now
+      });
+    }
+
+    const rows = Array.from(deduped.values());
+
+    try {
+      const { error } = await supabase
+        .from('area_fares')
+        .upsert(rows, { onConflict: 'from_area_id,to_area_id' });
+
+      if (error) {
+        return {
+          success: false,
+          count: 0,
+          error: toFriendlyErrorMessage(error, 'We could not save these route fares right now.')
+        };
+      }
+      return { success: true, count: rows.length };
+    } catch (err: unknown) {
+      return {
+        success: false,
+        count: 0,
+        error: toFriendlyErrorMessage(err, 'We could not save these route fares right now.')
+      };
     }
   },
 
