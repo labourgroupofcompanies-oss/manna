@@ -4,6 +4,7 @@ import { adminService } from '../../services';
 import { supabase } from '../../services/supabase';
 import { AdminLayout } from '../../layouts/AdminLayout';
 import { Button } from '../common/Button';
+import { getPublicSiteUrl, isAdminSubdomain } from '../../utils/adminHost';
 import type { AdminUser } from '../../types';
 import '../../layouts/AdminLayout.css';
 
@@ -121,6 +122,10 @@ export const AdminProtectedRoute: React.FC<AdminProtectedRouteProps> = ({ childr
               variant="outline"
               fullWidth
               onClick={() => {
+                if (isAdminSubdomain()) {
+                  window.location.href = getPublicSiteUrl('/');
+                  return;
+                }
                 navigate('/');
               }}
             >

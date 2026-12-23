@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from '../../router';
+import { isAdminContext } from '../../utils/adminHost';
 import './PwaInstallBanner.css';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -101,26 +102,32 @@ export const PwaInstallBanner: React.FC = () => {
     }
   };
 
-  const isAdminPortal = currentPath === '/portal' || currentPath.startsWith('/portal/');
+  const isAdminPortal = isAdminContext(currentPath);
 
   return (
     <div
       className={`pwa-install-banner ${isAdminPortal ? 'above-admin-nav' : ''}`}
       role="region"
-      aria-label="Install Meyourm App"
+      aria-label={isAdminPortal ? 'Install Meyourm Admin App' : 'Install Meyourm App'}
     >
       <img
         src="/icons/icon-192x192.png"
-        alt="Meyourm"
+        alt={isAdminPortal ? 'Meyourm Admin' : 'Meyourm'}
         className="pwa-install-icon"
         width={42}
         height={42}
       />
 
       <div className="pwa-install-copy">
-        <div className="pwa-install-title">Install Meyourm on your phone</div>
+        <div className="pwa-install-title">
+          {isAdminPortal ? 'Install Meyourm Admin app' : 'Install Meyourm on your phone'}
+        </div>
         {deferredPrompt ? (
-          <div className="pwa-install-sub">Add to your home screen for fast, full-screen access.</div>
+          <div className="pwa-install-sub">
+            {isAdminPortal
+              ? 'Save the Admin Portal directly to your home screen.'
+              : 'Add to your home screen for fast, full-screen access.'}
+          </div>
         ) : (
           <div className="pwa-install-sub">
             Tap <i className="fa-solid fa-arrow-up-from-bracket" aria-hidden="true" /> <strong>Share</strong>, then{' '}

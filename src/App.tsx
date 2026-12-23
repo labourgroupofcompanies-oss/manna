@@ -7,6 +7,7 @@ import { PwaInstallBanner } from './components/common/PwaInstallBanner';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { pushNotificationService } from './services/firebase/pushNotificationService';
 import { applyRouteSeo } from './utils/seo';
+import { isAdminContext } from './utils/adminHost';
 
 const RiderPage = lazy(() =>
   import('./pages/rider/RiderPage').then((m) => ({ default: m.RiderPage }))
@@ -75,8 +76,8 @@ const AppRoutes: React.FC = () => {
     };
   }, []);
 
-  // 1. PORTAL ROUTES (/portal, /portal/login, /portal/dashboard, /portal/orders, /portal/riders, /portal/customers, /portal/settings)
-  if (currentPath === '/portal' || currentPath.startsWith('/portal/')) {
+  // 1. PORTAL ROUTES (/portal, /portal/* case-insensitive, or admin.*/portal.* subdomain)
+  if (isAdminContext(currentPath)) {
     return (
       <Suspense fallback={<RouteLoadingFallback />}>
         <AdminPage />

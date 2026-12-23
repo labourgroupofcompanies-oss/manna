@@ -51,9 +51,15 @@ const AdminRouteFallback: React.FC = () => (
 
 export const AdminPage: React.FC = () => {
   const { currentPath } = useRouter();
+  const lowerPath = currentPath.toLowerCase();
+  const adminPath = lowerPath.startsWith('/portal/')
+    ? lowerPath.slice('/portal'.length)
+    : lowerPath === '/portal'
+      ? '/'
+      : lowerPath;
 
-  // 1. Dedicated Admin Login Route
-  if (currentPath === '/portal/login') {
+  // 1. Dedicated Admin Login Route (/portal/login or /login on admin subdomain)
+  if (adminPath === '/login') {
     return (
       <Suspense fallback={<AdminRouteFallback />}>
         <AdminLoginPage />
@@ -61,8 +67,8 @@ export const AdminPage: React.FC = () => {
     );
   }
 
-  // 2. Trips & Analytics Route (/admin/trips and legacy /admin/orders)
-  if (currentPath === '/portal/trips' || currentPath === '/portal/orders') {
+  // 2. Trips & Analytics Route (/portal/trips and legacy /portal/orders)
+  if (adminPath === '/trips' || adminPath === '/orders') {
     return (
       <AdminProtectedRoute pageTitle="Trips">
         {() => (
@@ -74,8 +80,8 @@ export const AdminPage: React.FC = () => {
     );
   }
 
-  // 3. Rider Fleet Route (/admin/riders)
-  if (currentPath === '/portal/riders') {
+  // 3. Rider Fleet Route (/portal/riders)
+  if (adminPath === '/riders') {
     return (
       <AdminProtectedRoute pageTitle="Riders">
         {() => (
@@ -87,8 +93,8 @@ export const AdminPage: React.FC = () => {
     );
   }
 
-  // 4. Dedicated Rider Verification Workspace (/admin/verification)
-  if (currentPath === '/portal/verification') {
+  // 4. Dedicated Rider Verification Workspace (/portal/verification)
+  if (adminPath === '/verification') {
     return (
       <AdminProtectedRoute pageTitle="Verification">
         {() => (
@@ -100,8 +106,8 @@ export const AdminPage: React.FC = () => {
     );
   }
 
-  // 5. Customer Directory Route (/admin/customers)
-  if (currentPath === '/portal/customers') {
+  // 5. Customer Directory Route (/portal/customers)
+  if (adminPath === '/customers') {
     return (
       <AdminProtectedRoute pageTitle="Customers">
         {() => (
@@ -113,8 +119,8 @@ export const AdminPage: React.FC = () => {
     );
   }
 
-  // 6. Disputes & Complaints Management Route (/admin/disputes)
-  if (currentPath === '/portal/disputes') {
+  // 6. Disputes & Complaints Management Route (/portal/disputes)
+  if (adminPath === '/disputes') {
     return (
       <AdminProtectedRoute pageTitle="Disputes">
         {() => (
@@ -126,8 +132,8 @@ export const AdminPage: React.FC = () => {
     );
   }
 
-  // 7. System Metrics & Audit Log Route (/admin/metrics)
-  if (currentPath === '/portal/metrics') {
+  // 7. System Metrics & Audit Log Route (/portal/metrics)
+  if (adminPath === '/metrics') {
     return (
       <AdminProtectedRoute pageTitle="System">
         {() => (
@@ -140,7 +146,7 @@ export const AdminPage: React.FC = () => {
   }
 
   // 8. Areas & Pricing Route (/portal/pricing)
-  if (currentPath === '/portal/pricing') {
+  if (adminPath === '/pricing') {
     return (
       <AdminProtectedRoute pageTitle="Pricing">
         {() => (
@@ -152,8 +158,8 @@ export const AdminPage: React.FC = () => {
     );
   }
 
-  // 9. Settings & Architecture Route (/admin/settings)
-  if (currentPath === '/portal/settings') {
+  // 9. Settings & Architecture Route (/portal/settings)
+  if (adminPath === '/settings') {
     return (
       <AdminProtectedRoute pageTitle="Settings">
         {(adminUser) => (
@@ -165,7 +171,7 @@ export const AdminPage: React.FC = () => {
     );
   }
 
-  // 10. Default Admin Dashboard (/admin or /admin/dashboard)
+  // 10. Default Admin Dashboard (/portal, /portal/dashboard, or / on admin subdomain)
   return (
     <AdminProtectedRoute pageTitle="Dashboard">
       {() => (

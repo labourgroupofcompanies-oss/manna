@@ -3,6 +3,10 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import './styles/global.css';
 import { registerSW } from 'virtual:pwa-register';
+import { applyManifestForRoute } from './utils/seo';
+
+// Switch PWA manifest immediately before browser evaluates installability
+applyManifestForRoute(window.location.pathname);
 
 // Register PWA service worker with auto-update capability
 registerSW({

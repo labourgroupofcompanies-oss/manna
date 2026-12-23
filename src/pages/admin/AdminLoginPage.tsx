@@ -3,6 +3,7 @@ import { useRouter } from '../../router';
 import { adminService } from '../../services';
 import { supabase } from '../../services/supabase';
 import { Button } from '../../components/common/Button';
+import { getPublicSiteUrl, isAdminSubdomain } from '../../utils/adminHost';
 import './AdminLoginPage.css';
 
 type AdminAuthView = 'login' | 'forgot' | 'recovery';
@@ -451,9 +452,10 @@ export const AdminLoginPage: React.FC = () => {
 
           <div className="admin-login-links">
             <a
-              href="/"
+              href={getPublicSiteUrl('/')}
               className="admin-back-link"
               onClick={(e) => {
+                if (isAdminSubdomain()) return;
                 e.preventDefault();
                 navigate('/');
               }}
@@ -462,9 +464,10 @@ export const AdminLoginPage: React.FC = () => {
             </a>
             <span className="admin-link-sep">•</span>
             <a
-              href="/rider"
+              href={getPublicSiteUrl('/rider')}
               className="admin-back-link"
               onClick={(e) => {
+                if (isAdminSubdomain()) return;
                 e.preventDefault();
                 navigate('/rider');
               }}

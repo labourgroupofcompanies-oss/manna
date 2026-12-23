@@ -1,4 +1,5 @@
 import { supabase } from '../supabase';
+import { isAdminContext } from '../../utils/adminHost';
 import {
   getFcmToken,
   getNotificationPermissionState,
@@ -314,14 +315,15 @@ class PushNotificationService {
           } else if (typeof window !== 'undefined' && recordRecipientType && recordRecipientType !== 'all') {
             // 3. Portal-level scoping for non-targeted broadcasts
             const path = window.location.pathname || '/';
-            if (recordRecipientType === 'admin' && !path.startsWith('/portal')) {
+            const onAdminPortal = isAdminContext(path);
+            if (recordRecipientType === 'admin' && !onAdminPortal) {
               return;
             }
             if (recordRecipientType === 'rider' && !path.startsWith('/rider')) {
               return;
             }
             if (recordRecipientType === 'customer') {
-              if (path.startsWith('/portal') || path.startsWith('/rider')) {
+              if (onAdminPortal || path.startsWith('/rider')) {
                 return;
               }
               // Order-specific customer notifications (e.g. rider accepted / completed ride)

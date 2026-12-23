@@ -162,10 +162,20 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children, adminUser, t
     { path: '/portal/settings', label: 'Settings', icon: 'fa-solid fa-gear', desc: 'Account and alerts' }
   ];
 
+  const normalizeAdminNavPath = (path: string) => {
+    const lower = path.toLowerCase();
+    if (lower.startsWith('/portal/')) return lower.slice('/portal'.length);
+    if (lower === '/portal') return '/dashboard';
+    if (lower === '/') return '/dashboard';
+    return lower;
+  };
+
   const isNavActive = (itemPath: string, alias?: string) => {
-    if (currentPath === itemPath) return true;
-    if (alias && currentPath === alias) return true;
-    if (currentPath.startsWith(itemPath + '/')) return true;
+    const currentNorm = normalizeAdminNavPath(currentPath);
+    const itemNorm = normalizeAdminNavPath(itemPath);
+    if (currentNorm === itemNorm) return true;
+    if (alias && currentNorm === normalizeAdminNavPath(alias)) return true;
+    if (currentNorm.startsWith(itemNorm + '/')) return true;
     return false;
   };
 

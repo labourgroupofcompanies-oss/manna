@@ -1,0 +1,39 @@
+{
+  "id": "/portal/",
+  "name": "Meyourm Admin",
+  "short_name": "Meyourm Admin",
+  "description": "Meyourm operations, rider verification, and dispatch administration portal",
+  "theme_color": "#063A9B",
+  "background_color": "#F5F8FF",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait-primary",
+  "scope": "/portal/",
+  "start_url": "/portal/login",
+  "icons": [
+    {
+      "src": "/icons/icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icons/icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icons/icon-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
