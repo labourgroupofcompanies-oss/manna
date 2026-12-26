@@ -80,6 +80,7 @@ export interface RiderWithStats {
   profilePhotoUrl?: string | null;
   isAvailable: boolean;
   canDeliverParcels?: boolean;
+  referredBy?: string | null;
   verificationStatus: RiderVerificationStatus;
   verificationSubmittedAt?: string | null;
   verifiedAt?: string | null;
@@ -127,6 +128,16 @@ export interface DisputeUpdate {
   oldStatus?: string | null;
   newStatus?: string | null;
   comment: string;
+  createdAt: string;
+}
+
+export interface CustomerExperienceFeedback {
+  id: string;
+  orderReference?: string | null;
+  customerPhone?: string | null;
+  rideRating?: number | null;
+  appRating?: number | null;
+  comment?: string | null;
   createdAt: string;
 }
 

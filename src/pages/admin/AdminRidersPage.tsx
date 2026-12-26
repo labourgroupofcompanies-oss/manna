@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { adminService, pushNotificationService } from '../../services';
 import { supabase, isSupabaseConfigured } from '../../services/supabase';
 import type {
@@ -365,7 +365,8 @@ export const AdminRidersPage: React.FC = () => {
           r.phoneNumber.toLowerCase().includes(q) ||
           r.motorcycleRegistration.toLowerCase().includes(q) ||
           r.operatingArea.toLowerCase().includes(q) ||
-          r.motorcycleModel.toLowerCase().includes(q)
+          r.motorcycleModel.toLowerCase().includes(q) ||
+          (r.referredBy || '').toLowerCase().includes(q)
       );
     }
 
@@ -493,6 +494,24 @@ export const AdminRidersPage: React.FC = () => {
       setSubmittingAction(false);
     }
   };
+
+  const referrerList = useMemo(() => {
+    const counts = new Map<string, { name: string; count: number }>();
+    for (const rider of riders) {
+      const cleaned = (rider.referredBy || '').trim().replace(/\s+/g, ' ');
+      if (!cleaned) continue;
+      const key = cleaned.toLowerCase();
+      const existing = counts.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        counts.set(key, { name: cleaned, count: 1 });
+      }
+    }
+    return Array.from(counts.values()).sort(
+      (a, b) => b.count - a.count || a.name.localeCompare(b.name)
+    );
+  }, [riders]);
 
   if (loading) {
     return (
@@ -1156,6 +1175,11 @@ export const AdminRidersPage: React.FC = () => {
                                 <div style={{ fontSize: '0.725rem', color: '#64748B' }}>
                                   Reg: {new Date(rider.createdAt).toLocaleDateString()}
                                 </div>
+                                {rider.referredBy && (
+                                  <div style={{ fontSize: '0.72rem', color: '#063A9B', fontWeight: 600 }}>
+                                    Ref: {rider.referredBy}
+                                  </div>
+                                )}
                               </div>
                             </div>
                           </td>
@@ -1436,6 +1460,13 @@ export const AdminRidersPage: React.FC = () => {
                           {rider.operatingArea} • <strong>{rider.totalCompletedRides} rides</strong>
                         </span>
                       </div>
+
+                      {rider.referredBy && (
+                        <div className="admin-mcard-row">
+                          <span className="admin-mcard-label">Referred By:</span>
+                          <span className="admin-mcard-value">{rider.referredBy}</span>
+                        </div>
+                      )}
                     </div>
 
                     {/* Mobile Touch Action Row */}
@@ -1513,6 +1544,65 @@ export const AdminRidersPage: React.FC = () => {
                 ))}
               </div>
             </>
+          )}
+        </div>
+      </div>
+
+      {/* Referrers Summary Card (Name & number of times appeared) */}
+      <div className="admin-card" style={{ marginTop: 20 }}>
+        <div className="admin-card-header">
+          <div>
+            <h2 className="admin-card-title">
+              <i className="fa-solid fa-user-group" style={{ color: 'var(--color-primary)', marginRight: 8 }} />
+              <span>Referrers ({referrerList.length})</span>
+            </h2>
+            <div style={{ fontSize: '0.8rem', color: '#64748B', marginTop: 2 }}>
+              Names entered on rider registration and how many times each appeared
+            </div>
+          </div>
+        </div>
+        <div className="admin-card-body">
+          {referrerList.length === 0 ? (
+            <div style={{ fontSize: '0.86rem', color: '#64748B', padding: '12px 0' }}>
+              No referrers recorded yet.
+            </div>
+          ) : (
+            <div className="admin-table-wrap">
+              <table className="admin-table">
+                <thead>
+                  <tr>
+                    <th>Referrer Name</th>
+                    <th style={{ textAlign: 'right' }}>Times Appeared</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {referrerList.map((ref) => (
+                    <tr key={ref.name.toLowerCase()}>
+                      <td style={{ fontWeight: 600, color: 'var(--color-dark-navy)' }}>
+                        {ref.name}
+                      </td>
+                      <td style={{ textAlign: 'right' }}>
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            minWidth: 32,
+                            textAlign: 'center',
+                            padding: '3px 10px',
+                            borderRadius: 999,
+                            background: '#EFF6FF',
+                            color: '#063A9B',
+                            fontWeight: 700,
+                            fontSize: '0.82rem'
+                          }}
+                        >
+                          {ref.count}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       </div>
@@ -1667,6 +1757,10 @@ export const AdminRidersPage: React.FC = () => {
                 <div>
                   <div style={{ color: '#64748B', fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase' }}>Completed Rides</div>
                   <strong style={{ color: '#059669' }}>{selectedRider.totalCompletedRides} rides</strong>
+                </div>
+                <div>
+                  <div style={{ color: '#64748B', fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase' }}>Referred By</div>
+                  <strong>{selectedRider.referredBy || '—'}</strong>
                 </div>
               </div>
 

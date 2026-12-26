@@ -1,5 +1,6 @@
 import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { CustomerBookingForm } from '../../components/customer/CustomerBookingForm';
+import { ExperienceFeedbackModal } from '../../components/customer/ExperienceFeedbackModal';
 import { MannaHeroBanner } from '../../components/common/MannaHeroBanner';
 import { orderService } from '../../services/orders/orderService';
 import type { Order } from '../../types';
@@ -17,6 +18,10 @@ export const CustomerPage: React.FC = () => {
   const [activeOrder, setActiveOrder] = useState<Order | null>(null);
   const [initialRefQuery, setInitialRefQuery] = useState<string>('');
   const [hasActiveOrder, setHasActiveOrder] = useState(false);
+  const [feedbackModalOrder, setFeedbackModalOrder] = useState<{
+    orderReference?: string | null;
+    customerPhone?: string | null;
+  } | null>(null);
 
   // Check URL query parameters and local storage on mount
   useEffect(() => {
@@ -57,6 +62,26 @@ export const CustomerPage: React.FC = () => {
       (o) => o.status === 'pending' || o.status === 'assigned' || o.status === 'accepted'
     );
     setHasActiveOrder(active);
+
+    // 3. If customer returns with a completed ride they haven't reviewed yet, prompt gently
+    if (!refParam && tabParam !== 'track' && !pathname.startsWith('/track')) {
+      const pendingReviewOrder = recents.find(
+        (o) =>
+          o.status === 'completed' &&
+          !orderService.getLocalOrderRating(o.orderReference) &&
+          !orderService.getLocalExperienceFeedback(o.orderReference) &&
+          !orderService.isExperiencePopupDismissed(o.orderReference)
+      );
+      if (pendingReviewOrder) {
+        const timer = window.setTimeout(() => {
+          setFeedbackModalOrder({
+            orderReference: pendingReviewOrder.orderReference,
+            customerPhone: pendingReviewOrder.customerPhone
+          });
+        }, 700);
+        return () => window.clearTimeout(timer);
+      }
+    }
   }, []);
 
   // Sync URL when tracked order changes
@@ -144,6 +169,7 @@ export const CustomerPage: React.FC = () => {
             setHasActiveOrder(true);
           }}
           onSwitchToTrack={() => handleTabChange('track')}
+          onOpenFeedback={() => setFeedbackModalOrder({ orderReference: null, customerPhone: null })}
         />
       ) : (
         <div className="customer-track-sheet-wrapper">
@@ -193,6 +219,14 @@ export const CustomerPage: React.FC = () => {
             <div className="accra-skyline-footer" aria-hidden="true" />
           </div>
         </div>
+      )}
+
+      {feedbackModalOrder && (
+        <ExperienceFeedbackModal
+          orderReference={feedbackModalOrder.orderReference}
+          customerPhone={feedbackModalOrder.customerPhone}
+          onClose={() => setFeedbackModalOrder(null)}
+        />
       )}
     </div>
   );

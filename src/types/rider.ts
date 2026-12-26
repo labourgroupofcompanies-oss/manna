@@ -38,6 +38,7 @@ export interface RiderProfile {
   profilePhotoUrl?: string | null;
   isAvailable: boolean;
   canDeliverParcels?: boolean;
+  referredBy?: string | null;
   verificationStatus: RiderVerificationStatus;
   verificationSubmittedAt?: string | null;
   verifiedAt?: string | null;
@@ -55,6 +56,7 @@ export interface RiderRegistrationPayload {
   motorcycleModel: string;
   motorcycleColour: string;
   operatingArea: string;
+  referredBy?: string;
   profilePhotoFile?: File | Blob;
 }
 

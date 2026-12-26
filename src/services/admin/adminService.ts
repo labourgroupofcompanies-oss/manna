@@ -17,7 +17,8 @@ import type {
   SystemMetricsData,
   ManualTopupRequestRecord,
   AdminForwardedMomoReceipt,
-  OrderRatingRecord
+  OrderRatingRecord,
+  CustomerExperienceFeedback
 } from '../../types';
 
 export interface TripFilterOptions {
@@ -840,6 +841,7 @@ export const adminService = {
               profilePhotoUrl: photoUrl,
               isAvailable: Boolean(r.is_available),
               canDeliverParcels: Boolean(r.can_deliver_parcels),
+              referredBy: (r.referred_by as string) || null,
               verificationStatus: ((r.verification_status as string) || 'pending') as RiderVerificationStatus,
               verificationSubmittedAt: (r.verification_submitted_at as string) || null,
               verifiedAt: (r.verified_at as string) || null,
@@ -903,6 +905,7 @@ export const adminService = {
           profilePhotoUrl: photoUrl,
           isAvailable: r.is_available,
           canDeliverParcels: Boolean((r as Record<string, unknown>).can_deliver_parcels),
+          referredBy: ((r as Record<string, unknown>).referred_by as string | null) || null,
           verificationStatus: (r.verification_status || 'pending') as RiderVerificationStatus,
           verificationSubmittedAt: r.verification_submitted_at,
           verifiedAt: r.verified_at,
@@ -2374,6 +2377,34 @@ export const adminService = {
           createdAt: row.created_at as string
         };
       });
+    } catch {
+      return [];
+    }
+  },
+
+  /**
+   * Fetch customer ride & app experience feedback submitted from the popup card
+   */
+  async getAllCustomerExperienceFeedback(): Promise<CustomerExperienceFeedback[]> {
+    if (!isSupabaseConfigured || !supabase) return [];
+    try {
+      const { data, error } = await supabase
+        .from('customer_experience_feedback')
+        .select('id, order_reference, customer_phone, ride_rating, app_rating, comment, created_at')
+        .order('created_at', { ascending: false })
+        .limit(100);
+
+      if (error || !Array.isArray(data)) return [];
+
+      return data.map((row: Record<string, unknown>) => ({
+        id: row.id as string,
+        orderReference: (row.order_reference as string) || null,
+        customerPhone: (row.customer_phone as string) || null,
+        rideRating: row.ride_rating != null ? Number(row.ride_rating) : null,
+        appRating: row.app_rating != null ? Number(row.app_rating) : null,
+        comment: (row.comment as string) || null,
+        createdAt: row.created_at as string
+      }));
     } catch {
       return [];
     }

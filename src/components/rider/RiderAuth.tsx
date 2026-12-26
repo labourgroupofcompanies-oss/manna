@@ -36,6 +36,7 @@ export const RiderAuth: React.FC<RiderAuthProps> = ({ onAuthSuccess }) => {
   const [regBikeModel, setRegBikeModel] = useState('');
   const [regBikeColour, setRegBikeColour] = useState('');
   const [regOperatingArea, setRegOperatingArea] = useState('Main Lorry Station');
+  const [regReferredBy, setRegReferredBy] = useState('');
   const [profilePhoto, setProfilePhoto] = useState<File | null>(null);
   const [photoPreviewUrl, setPhotoPreviewUrl] = useState<string | null>(null);
   const [showLivePhotoGuide, setShowLivePhotoGuide] = useState(false);
@@ -204,6 +205,7 @@ export const RiderAuth: React.FC<RiderAuthProps> = ({ onAuthSuccess }) => {
         motorcycleModel: regBikeModel.trim(),
         motorcycleColour: regBikeColour.trim() || 'Black',
         operatingArea: regOperatingArea.trim(),
+        referredBy: regReferredBy.trim() || undefined,
         profilePhotoFile: profilePhoto || undefined
       };
 
@@ -686,6 +688,22 @@ export const RiderAuth: React.FC<RiderAuthProps> = ({ onAuthSuccess }) => {
                 ))}
               </optgroup>
             </select>
+          </div>
+
+          <div className="auth-field">
+            <label htmlFor="reg-referrer-input" className="field-label">
+              <span>Referred By</span>
+              <span style={{ fontSize: '0.72rem', fontWeight: 500, color: '#64748B' }}>Optional</span>
+            </label>
+            <input
+              id="reg-referrer-input"
+              type="text"
+              placeholder="Name of person who referred you"
+              value={regReferredBy}
+              onChange={(e) => setRegReferredBy(e.target.value)}
+              className="input-simple"
+              maxLength={120}
+            />
           </div>
 
           <div className="auth-field">

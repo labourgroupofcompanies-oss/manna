@@ -23,11 +23,13 @@ const OrderTracker = lazy(() =>
 export interface CustomerBookingFormProps {
   onOrderSubmitted?: (order: Order) => void;
   onSwitchToTrack?: () => void;
+  onOpenFeedback?: () => void;
 }
 
 export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
   onOrderSubmitted,
-  onSwitchToTrack
+  onSwitchToTrack,
+  onOpenFeedback
 }) => {
   const phoneInputId = useId();
   const pickupAreaSelectId = useId();
@@ -922,6 +924,26 @@ export const CustomerBookingForm: React.FC<CustomerBookingFormProps> = ({
                 <span>WhatsApp Help</span>
               </a>
             </div>
+            {onOpenFeedback && (
+              <button
+                type="button"
+                onClick={onOpenFeedback}
+                style={{
+                  marginTop: '8px',
+                  background: 'none',
+                  border: 'none',
+                  color: '#475569',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  textDecoration: 'underline',
+                  textUnderlineOffset: '3px',
+                  padding: '2px 6px'
+                }}
+              >
+                Share your ride &amp; app experience
+              </button>
+            )}
           </div>
 
           <div className="accra-skyline-footer" aria-hidden="true" />

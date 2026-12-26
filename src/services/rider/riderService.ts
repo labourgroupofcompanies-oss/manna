@@ -248,22 +248,39 @@ export const riderService = {
       }
 
       // 7. Insert record into public.riders
-      const { data: riderRecord, error: riderErr } = await supabase
+      const baseInsertPayload = {
+        user_id: user.id,
+        full_name: payload.fullName.trim(),
+        phone_number: normalizedPhone,
+        motorcycle_registration: payload.motorcycleRegistration.trim().toUpperCase(),
+        motorcycle_model: payload.motorcycleModel.trim(),
+        motorcycle_colour: payload.motorcycleColour.trim(),
+        operating_area: payload.operatingArea.trim(),
+        profile_photo_path: profilePhotoPath,
+        is_available: false,
+        verification_status: 'pending'
+      };
+      const referredByValue = payload.referredBy?.trim() || null;
+
+      let { data: riderRecord, error: riderErr } = await supabase
         .from('riders')
         .insert({
-          user_id: user.id,
-          full_name: payload.fullName.trim(),
-          phone_number: normalizedPhone,
-          motorcycle_registration: payload.motorcycleRegistration.trim().toUpperCase(),
-          motorcycle_model: payload.motorcycleModel.trim(),
-          motorcycle_colour: payload.motorcycleColour.trim(),
-          operating_area: payload.operatingArea.trim(),
-          profile_photo_path: profilePhotoPath,
-          is_available: false,
-          verification_status: 'pending'
+          ...baseInsertPayload,
+          referred_by: referredByValue
         })
         .select()
         .single();
+
+      // Graceful fallback if the referred_by column migration has not yet been applied
+      if (riderErr && (riderErr.message || '').toLowerCase().includes('referred_by')) {
+        const retry = await supabase
+          .from('riders')
+          .insert(baseInsertPayload)
+          .select()
+          .single();
+        riderRecord = retry.data;
+        riderErr = retry.error;
+      }
 
       if (riderErr) {
         const errMsgLower = (riderErr.message || '').toLowerCase();
@@ -313,6 +330,7 @@ export const riderService = {
         profilePhotoUrl,
         isAvailable: riderRecord.is_available,
         canDeliverParcels: Boolean((riderRecord as Record<string, unknown>).can_deliver_parcels),
+        referredBy: ((riderRecord as Record<string, unknown>).referred_by as string | null) ?? referredByValue,
         verificationStatus: (riderRecord.verification_status || 'pending') as RiderVerificationStatus,
         verificationSubmittedAt: riderRecord.verification_submitted_at,
         verifiedAt: riderRecord.verified_at,
@@ -414,6 +432,7 @@ export const riderService = {
         profilePhotoUrl,
         isAvailable: riderRecord.is_available,
         canDeliverParcels: Boolean((riderRecord as Record<string, unknown>).can_deliver_parcels),
+        referredBy: ((riderRecord as Record<string, unknown>).referred_by as string | null) ?? null,
         verificationStatus: (riderRecord.verification_status || 'pending') as RiderVerificationStatus,
         verificationSubmittedAt: riderRecord.verification_submitted_at,
         verifiedAt: riderRecord.verified_at,
@@ -601,6 +620,7 @@ export const riderService = {
         profilePhotoUrl,
         isAvailable: riderRecord.is_available,
         canDeliverParcels: Boolean((riderRecord as Record<string, unknown>).can_deliver_parcels),
+        referredBy: ((riderRecord as Record<string, unknown>).referred_by as string | null) ?? null,
         verificationStatus: (riderRecord.verification_status || 'pending') as RiderVerificationStatus,
         verificationSubmittedAt: riderRecord.verification_submitted_at,
         verifiedAt: riderRecord.verified_at,

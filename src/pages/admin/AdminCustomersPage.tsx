@@ -1,7 +1,11 @@
 import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { adminService } from '../../services';
 import { useRouter } from '../../router';
-import type { CustomerRecord } from '../../types';
+import type {
+  CustomerRecord,
+  CustomerExperienceFeedback,
+  OrderRatingRecord
+} from '../../types';
 import './AdminPages.css';
 
 type CustomerSegmentFilter = 'all' | 'repeat' | 'cancelled' | 'voice' | 'text';
@@ -49,6 +53,9 @@ function renderChannelSummary(c: CustomerRecord): React.ReactNode {
 export const AdminCustomersPage: React.FC = () => {
   const { navigate } = useRouter();
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
+  const [feedbackList, setFeedbackList] = useState<CustomerExperienceFeedback[]>([]);
+  const [rideRatings, setRideRatings] = useState<OrderRatingRecord[]>([]);
+  const [reviewsTab, setReviewsTab] = useState<'popup' | 'ratings'>('popup');
   const [searchQuery, setSearchQuery] = useState('');
   const [segmentFilter, setSegmentFilter] = useState<CustomerSegmentFilter>('all');
   const [sortBy, setSortBy] = useState<CustomerSortKey>('recent');
@@ -66,8 +73,14 @@ export const AdminCustomersPage: React.FC = () => {
     }
     setLoadError(null);
     try {
-      const data = await adminService.getAllCustomers();
+      const [data, feedback, ratings] = await Promise.all([
+        adminService.getAllCustomers(),
+        adminService.getAllCustomerExperienceFeedback(),
+        adminService.getAllOrderRatings()
+      ]);
       setCustomers(data);
+      setFeedbackList(feedback);
+      setRideRatings(ratings);
     } catch (err: unknown) {
       const error = err as Error;
       setLoadError(error.message || 'Unable to load customer records. Please try again.');
@@ -674,6 +687,196 @@ export const AdminCustomersPage: React.FC = () => {
             </div>
           </div>
         )}
+      </div>
+
+      {/* Customer Reviews Card (Popup Experience + Ride Ratings) */}
+      <div className="admin-card" style={{ marginTop: 20 }}>
+        <div className="admin-card-header" style={{ flexWrap: 'wrap', gap: 12 }}>
+          <div>
+            <h2 className="admin-card-title">
+              <i className="fa-solid fa-star" style={{ color: '#D97706', marginRight: 8 }} />
+              <span>Customer Reviews ({feedbackList.length + rideRatings.length})</span>
+            </h2>
+            <div style={{ fontSize: '0.8rem', color: '#64748B', marginTop: 2 }}>
+              Ride &amp; app experience feedback and rider ratings
+            </div>
+          </div>
+
+          <div className="admin-filter-group">
+            <button
+              type="button"
+              className={`admin-filter-btn ${reviewsTab === 'popup' ? 'active' : ''}`}
+              onClick={() => setReviewsTab('popup')}
+            >
+              App &amp; Ride Feedback ({feedbackList.length})
+            </button>
+            <button
+              type="button"
+              className={`admin-filter-btn ${reviewsTab === 'ratings' ? 'active' : ''}`}
+              onClick={() => setReviewsTab('ratings')}
+            >
+              Rider Ratings ({rideRatings.length})
+            </button>
+          </div>
+        </div>
+
+        <div className="admin-card-body">
+          {(() => {
+            const rideScores = feedbackList
+              .map((f) => f.rideRating)
+              .filter((n): n is number => n != null);
+            const appScores = feedbackList
+              .map((f) => f.appRating)
+              .filter((n): n is number => n != null);
+            const avgRide =
+              rideScores.length > 0
+                ? (rideScores.reduce((a, b) => a + b, 0) / rideScores.length).toFixed(1)
+                : null;
+            const avgApp =
+              appScores.length > 0
+                ? (appScores.reduce((a, b) => a + b, 0) / appScores.length).toFixed(1)
+                : null;
+
+            return (avgRide || avgApp) ? (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+                {avgRide && (
+                  <span
+                    style={{
+                      padding: '5px 12px',
+                      borderRadius: 999,
+                      background: '#FEF3C7',
+                      color: '#92400E',
+                      fontSize: '0.8rem',
+                      fontWeight: 700
+                    }}
+                  >
+                    Avg Ride: ★ {avgRide} / 5 ({rideScores.length})
+                  </span>
+                )}
+                {avgApp && (
+                  <span
+                    style={{
+                      padding: '5px 12px',
+                      borderRadius: 999,
+                      background: '#EFF6FF',
+                      color: '#063A9B',
+                      fontSize: '0.8rem',
+                      fontWeight: 700
+                    }}
+                  >
+                    Avg App: ★ {avgApp} / 5 ({appScores.length})
+                  </span>
+                )}
+              </div>
+            ) : null;
+          })()}
+
+          {reviewsTab === 'popup' ? (
+            feedbackList.length === 0 ? (
+              <div style={{ fontSize: '0.86rem', color: '#64748B', padding: '12px 0' }}>
+                No ride &amp; app experience feedback submitted yet.
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {feedbackList.map((fb) => (
+                  <div
+                    key={fb.id}
+                    style={{
+                      padding: '12px 14px',
+                      borderRadius: 10,
+                      border: '1px solid #E2E8F0',
+                      background: '#F8FAFC',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                      fontSize: '0.85rem'
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexWrap: 'wrap',
+                        gap: 12,
+                        alignItems: 'center',
+                        justifyContent: 'space-between'
+                      }}
+                    >
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontWeight: 600, color: '#0F172A' }}>
+                        {fb.rideRating != null && (
+                          <span>
+                            Ride: <span style={{ color: '#D97706' }}>{'★'.repeat(fb.rideRating)}</span>{' '}
+                            ({fb.rideRating}/5)
+                          </span>
+                        )}
+                        {fb.appRating != null && (
+                          <span>
+                            App: <span style={{ color: '#D97706' }}>{'★'.repeat(fb.appRating)}</span>{' '}
+                            ({fb.appRating}/5)
+                          </span>
+                        )}
+                      </div>
+                      <span style={{ fontSize: '0.75rem', color: '#64748B' }}>
+                        {fb.orderReference ? `${fb.orderReference} • ` : ''}
+                        {fb.customerPhone ? `${fb.customerPhone} • ` : ''}
+                        {new Date(fb.createdAt).toLocaleDateString()}
+                      </span>
+                    </div>
+                    {fb.comment && (
+                      <div style={{ color: '#334155', marginTop: 2 }}>{fb.comment}</div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )
+          ) : rideRatings.length === 0 ? (
+            <div style={{ fontSize: '0.86rem', color: '#64748B', padding: '12px 0' }}>
+              No rider ratings submitted yet.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {rideRatings.map((rt) => (
+                <div
+                  key={rt.id}
+                  style={{
+                    padding: '12px 14px',
+                    borderRadius: 10,
+                    border: '1px solid #E2E8F0',
+                    background: '#F8FAFC',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                    fontSize: '0.85rem'
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexWrap: 'wrap',
+                      gap: 12,
+                      alignItems: 'center',
+                      justifyContent: 'space-between'
+                    }}
+                  >
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', fontWeight: 600, color: '#0F172A' }}>
+                      <span>
+                        <span style={{ color: '#D97706' }}>{'★'.repeat(rt.rating)}</span> ({rt.rating}/5)
+                      </span>
+                      <span style={{ color: '#334155' }}>Rider: {rt.riderName}</span>
+                    </div>
+                    <span style={{ fontSize: '0.75rem', color: '#64748B' }}>
+                      {rt.orderReference ? `${rt.orderReference} • ` : ''}
+                      {rt.customerPhone ? `${rt.customerPhone} • ` : ''}
+                      {new Date(rt.createdAt).toLocaleDateString()}
+                    </span>
+                  </div>
+                  {rt.reviewNote && (
+                    <div style={{ color: '#334155', marginTop: 2 }}>{rt.reviewNote}</div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

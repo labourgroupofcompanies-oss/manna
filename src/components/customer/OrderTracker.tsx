@@ -12,6 +12,7 @@ import {
   getSupportTelLink,
   getSupportWhatsAppLink
 } from '../../utils';
+import { ExperienceFeedbackModal } from './ExperienceFeedbackModal';
 import './OrderTracker.css';
 
 interface OrderTrackerProps {
@@ -74,6 +75,7 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
   const [reviewNote, setReviewNote] = useState('');
   const [isSubmittingRating, setIsSubmittingRating] = useState(false);
   const [ratingError, setRatingError] = useState<string | null>(null);
+  const [showExperiencePopup, setShowExperiencePopup] = useState(false);
 
   const [savedComplaint, setSavedComplaint] = useState<{
     disputeReference: string;
@@ -112,7 +114,30 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
     setShowComplaintForm(false);
     setRatingError(null);
     setComplaintError(null);
+    setShowExperiencePopup(false);
   }, [currentOrder.orderReference]);
+
+  // Automatically open the simple experience popup once when a ride is completed
+  useEffect(() => {
+    if (currentOrder.status !== 'completed') {
+      setShowExperiencePopup(false);
+      return;
+    }
+
+    const ref = currentOrder.orderReference;
+    const alreadyRated =
+      Boolean(orderService.getLocalOrderRating(ref)) ||
+      Boolean(orderService.getLocalExperienceFeedback(ref));
+    const alreadyDismissed = orderService.isExperiencePopupDismissed(ref);
+
+    if (alreadyRated || alreadyDismissed) return;
+
+    const timer = window.setTimeout(() => {
+      setShowExperiencePopup(true);
+    }, 600);
+
+    return () => window.clearTimeout(timer);
+  }, [currentOrder.status, currentOrder.orderReference]);
 
   const STAR_LABELS = ['', 'Poor', 'Fair', 'Good', 'Very Good', 'Excellent'];
 
@@ -808,6 +833,22 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
           ) : (
             <form onSubmit={handleSubmitRating} className="rating-form">
               <h3 className="feedback-card-title">Rate Your Ride</h3>
+              <button
+                type="button"
+                onClick={() => setShowExperiencePopup(true)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  color: '#063A9B',
+                  fontSize: '0.82rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  padding: '0 0 4px',
+                  textDecoration: 'underline'
+                }}
+              >
+                Rate ride &amp; app in quick popup
+              </button>
               <div className="star-picker-row" role="radiogroup" aria-label="Rate your ride from 1 to 5 stars">
                 {[1, 2, 3, 4, 5].map((star) => (
                   <button
@@ -1027,6 +1068,18 @@ export const OrderTracker: React.FC<OrderTrackerProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* 7. Simple Ride & App Experience Popup Card */}
+      {showExperiencePopup && (
+        <ExperienceFeedbackModal
+          orderReference={currentOrder.orderReference}
+          customerPhone={currentOrder.customerPhone}
+          onClose={() => setShowExperiencePopup(false)}
+          onSubmitted={({ rideRating, comment }) => {
+            setSavedRating({ rating: rideRating, reviewNote: comment });
+          }}
+        />
       )}
     </div>
   );

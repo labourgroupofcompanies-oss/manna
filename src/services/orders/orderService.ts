@@ -1436,6 +1436,167 @@ export const orderService = {
     }
 
     return { success: true, disputeReference: disputeRef };
+  },
+
+  /**
+   * Read locally cached customer experience feedback (ride + app)
+   */
+  getLocalExperienceFeedback(
+    orderReference?: string | null
+  ): { rideRating?: number; appRating?: number; comment?: string; submittedAt: string } | null {
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    try {
+      const map = JSON.parse(window.localStorage.getItem('manna_experience_feedback') || '{}');
+      const key = orderReference ? orderReference.trim().toUpperCase() : 'GENERAL';
+      return map[key] || null;
+    } catch {
+      return null;
+    }
+  },
+
+  /**
+   * Check whether the customer dismissed the experience popup for a given key
+   */
+  isExperiencePopupDismissed(orderReference?: string | null): boolean {
+    if (typeof window === 'undefined' || !window.localStorage) return false;
+    try {
+      const map = JSON.parse(window.localStorage.getItem('manna_experience_dismissed') || '{}');
+      const key = orderReference ? orderReference.trim().toUpperCase() : 'GENERAL';
+      return Boolean(map[key]);
+    } catch {
+      return false;
+    }
+  },
+
+  /**
+   * Mark the experience popup as dismissed for a given order reference
+   */
+  dismissExperiencePopup(orderReference?: string | null): void {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+      const map = JSON.parse(window.localStorage.getItem('manna_experience_dismissed') || '{}');
+      const key = orderReference ? orderReference.trim().toUpperCase() : 'GENERAL';
+      map[key] = true;
+      window.localStorage.setItem('manna_experience_dismissed', JSON.stringify(map));
+    } catch {
+      // ignore storage quota errors
+    }
+  },
+
+  /**
+   * Submit simple customer experience feedback covering ride experience and app experience
+   */
+  async submitExperienceFeedback(params: {
+    orderReference?: string | null;
+    customerPhone?: string | null;
+    rideRating?: number | null;
+    appRating?: number | null;
+    comment?: string;
+  }): Promise<{ success: boolean; error?: string }> {
+    const cleanRef = params.orderReference ? params.orderReference.trim().toUpperCase() : null;
+    const rawPhone = (params.customerPhone || '').trim();
+    const isMaskedPhone = rawPhone.includes('*');
+    let resolvedPhone: string | null = !isMaskedPhone && rawPhone ? rawPhone : null;
+    if (!resolvedPhone && typeof window !== 'undefined' && window.localStorage) {
+      try {
+        const stored = window.localStorage.getItem('okada_customer_phone');
+        if (stored && !stored.includes('*')) resolvedPhone = stored;
+      } catch {
+        // ignore
+      }
+    }
+
+    const rideVal =
+      params.rideRating != null && params.rideRating >= 1
+        ? Math.min(5, Math.max(1, Math.round(params.rideRating)))
+        : null;
+    const appVal =
+      params.appRating != null && params.appRating >= 1
+        ? Math.min(5, Math.max(1, Math.round(params.appRating)))
+        : null;
+    const cleanComment = (params.comment || '').trim();
+
+    if (rideVal == null && appVal == null) {
+      return { success: false, error: 'Please tap a star rating first.' };
+    }
+
+    let usedFallback = false;
+    if (isSupabaseConfigured && supabase) {
+      try {
+        const { data, error } = await supabase.rpc('submit_customer_experience', {
+          p_ride_rating: rideVal,
+          p_app_rating: appVal,
+          p_comment: cleanComment || null,
+          p_order_reference: cleanRef,
+          p_customer_phone: resolvedPhone
+        });
+
+        if (error) {
+          if (error.message?.toLowerCase().includes('submit_customer_experience')) {
+            usedFallback = true;
+          } else {
+            return {
+              success: false,
+              error: toFriendlyErrorMessage(
+                error,
+                'We could not save your feedback right now. Please try again.'
+              )
+            };
+          }
+        } else if (
+          data &&
+          typeof data === 'object' &&
+          (data as { success?: boolean }).success === false
+        ) {
+          return {
+            success: false,
+            error: toFriendlyErrorMessage(
+              (data as { error?: string }).error,
+              'We could not save your feedback right now. Please try again.'
+            )
+          };
+        }
+      } catch {
+        usedFallback = true;
+      }
+    }
+
+    // Fallback: if the new RPC isn't deployed yet, still save ride rating via existing RPC
+    if (usedFallback && cleanRef && rideVal != null && resolvedPhone) {
+      await this.submitOrderRating({
+        orderReference: cleanRef,
+        customerPhone: resolvedPhone,
+        rating: rideVal,
+        reviewNote: cleanComment || undefined
+      }).catch(() => {});
+    }
+
+    if (typeof window !== 'undefined' && window.localStorage) {
+      try {
+        const key = cleanRef || 'GENERAL';
+        const expMap = JSON.parse(window.localStorage.getItem('manna_experience_feedback') || '{}');
+        expMap[key] = {
+          rideRating: rideVal ?? undefined,
+          appRating: appVal ?? undefined,
+          comment: cleanComment || undefined,
+          submittedAt: new Date().toISOString()
+        };
+        window.localStorage.setItem('manna_experience_feedback', JSON.stringify(expMap));
+
+        if (cleanRef && rideVal != null) {
+          const ratingMap = JSON.parse(window.localStorage.getItem('manna_order_ratings') || '{}');
+          ratingMap[cleanRef] = {
+            rating: rideVal,
+            reviewNote: cleanComment || undefined
+          };
+          window.localStorage.setItem('manna_order_ratings', JSON.stringify(ratingMap));
+        }
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+
+    return { success: true };
   }
 };
 
